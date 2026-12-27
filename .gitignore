@@ -1,0 +1,6 @@
+node_modules
+dist
+data
+deliver
+.wrangler
+.dev.vars*

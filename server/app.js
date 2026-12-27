@@ -1,0 +1,416 @@
+import express from 'express';
+import crypto from 'node:crypto';
+import path from 'node:path';
+import { addUser, codeMatches, matchKey, tx } from './db.js';
+import { adminRoutes } from './admin.js';
+
+class Fail extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+const bad = (cond, msg, status = 400) => { if (cond) throw new Fail(status, msg); };
+const text = (v, max, msg) => { const s = typeof v === 'string' ? v.trim() : ''; bad(msg && !s, msg); bad(s.length > max, 'That text is too long'); return s; };
+const int = (v, min, max, msg) => { bad(!Number.isInteger(v) || v < min || v > max, msg); return v; };
+const phoneOf = v => { const p = String(v ?? '').replace(/\D/g, ''); bad(p.length !== 10, 'Enter a 10-digit phone number'); return p; };
+const MAX_MONEY = 10_000_000; // ₹1 lakh
+const money = v => int(v, 1, MAX_MONEY, 'Enter a valid amount');
+const METHODS = ['cash', 'upi', 'khata'];
+
+export function createApp(db, { adminCode, now = Date.now, dist, deliveryApp = false, behindProxy = false } = {}) {
+  const app = express();
+  if (behindProxy) app.set('trust proxy', 1);
+  app.use(express.json({ limit: '100kb' }));
+  // Phones ask the same questions every few seconds. The last answer is kept, per login, until anything changes.
+  const kept = new Map();
+  app.use('/api', (req, res, next) => {
+    const send = res.json.bind(res);
+    if (req.method !== 'GET') { res.json = body => { kept.clear(); return send(body); }; return next(); }
+    const key = `${req.get('authorization')} ${req.originalUrl}`, old = kept.get(key);
+    if (req.path.startsWith('/team')) return next();
+    if (old) return res.type('json').send(old);
+    res.json = body => { if (res.statusCode === 200) { if (kept.size >= 300) kept.clear(); kept.set(key, JSON.stringify(body)); } return send(body); };
+    next();
+  });
+  const q = (sql, ...a) => db.prepare(sql).all(...a);
+  const one = (sql, ...a) => db.prepare(sql).get(...a);
+  const run = (sql, ...a) => db.prepare(sql).run(...a);
+  const digits = n => String(crypto.randomInt(10 ** (n - 1), 10 ** n));
+
+  // ---- login ----
+  // Counts wrong tries by network and by phone number, so one person's code cannot be guessed from many places.
+  // Kept in the database, because the server may restart at any quiet moment.
+  const guard = (keys, ok, msg) => {
+    const live = k => { const f = one('SELECT n,at FROM login_tries WHERE key=?', k); return f && now() - f.at < 600_000 ? f : null; };
+    bad(keys.some(([k, max]) => (live(k)?.n || 0) >= max), 'Too many tries. Wait 10 minutes', 429);
+    if (ok()) return;
+    run('DELETE FROM login_tries WHERE at<?', now() - 600_000);
+    for (const [k] of keys) run('INSERT INTO login_tries VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET n=n+1', k, now());
+    if (msg) throw new Fail(401, msg);
+  };
+  const session = (userId, shopId) => {
+    const token = crypto.randomBytes(24).toString('base64url');
+    run('INSERT INTO sessions(token,user_id,delivery_shop_id,created_at) VALUES(?,?,?,?)', token, userId, shopId, now());
+    return token;
+  };
+  const sessionOf = req => {
+    const s = one('SELECT * FROM sessions WHERE token=?', (req.get('authorization') || '').replace('Bearer ', ''));
+    bad(!s, 'Please log in again', 401);
+    return s;
+  };
+  const user = (req, _r, next) => { const s = sessionOf(req); bad(!s.user_id, 'Please log in again', 401); req.uid = s.user_id; next(); };
+  const owner = (req, res, next) => user(req, res, () => {
+    req.shop = one('SELECT * FROM shops WHERE owner_id=?', req.uid);
+    bad(!req.shop, 'Set up your shop first', 403); next();
+  });
+  const helper = (req, _r, next) => { const s = sessionOf(req); bad(!s.delivery_shop_id, 'Please log in again', 401); req.shopId = s.delivery_shop_id; next(); };
+
+  const referrer = v => one('SELECT id FROM users WHERE ref_code=?', String(v ?? '').toUpperCase())?.id ?? null;
+  app.post('/api/login', (req, res) => {
+    const phone = phoneOf(req.body?.phone), u = one('SELECT * FROM users WHERE phone=?', phone);
+    guard([[`ip ${req.ip}`, 30], [`phone ${phone}`, 6]], () => codeMatches(u, req.body?.code ?? ''), 'Phone number or code is wrong');
+    if (!u.first_login_at) {
+      const by = referrer(req.body?.ref);
+      run('UPDATE users SET first_login_at=?,referred_by=COALESCE(referred_by,?) WHERE id=?', now(), by === u.id ? null : by, u.id);
+    }
+    res.json({ token: session(u.id, null) });
+  });
+  // Someone invited by a link asks the team for a code. The answer never says whether a number is already known.
+  app.post('/api/access', (req, res) => {
+    const phone = phoneOf(req.body?.phone), name = text(req.body?.name, 60, 'Enter your name');
+    guard([[`ask ${req.ip}`, 10]], () => false);
+    if (one('SELECT COUNT(*) n FROM access_requests').n < 1000) run('INSERT OR IGNORE INTO access_requests VALUES(?,?,?,?)', phone, name, referrer(req.body?.ref), now());
+    res.json({});
+  });
+  if (deliveryApp) app.post('/api/delivery/login', (req, res) => {
+    const s = one('SELECT id FROM shops WHERE delivery_code=?', String(req.body?.code ?? ''));
+    guard([[`ip ${req.ip}`, 30]], () => !!s, 'Wrong shop code');
+    res.json({ token: session(null, s.id) });
+  });
+  app.post('/api/logout', (req, res) => { run('DELETE FROM sessions WHERE token=?', sessionOf(req).token); res.json({}); });
+  app.get('/api/me', user, (req, res) => res.json({
+    // The exact position is never sent back. Only the delivery app (v2) may read it.
+    user: one(`SELECT u.id,u.phone,u.name,u.locality,u.ref_code,u.located_at,(SELECT COUNT(*) FROM users r WHERE r.referred_by=u.id AND r.first_login_at IS NOT NULL) invited FROM users u WHERE id=?`, req.uid),
+    shop: one('SELECT id,name,name_hi,locality,landmark,landmark_hi,opens,closes,is_open,delivers,status,lat IS NOT NULL has_location FROM shops WHERE owner_id=?', req.uid) || null,
+    categories: q('SELECT id,name_en,name_hi FROM categories ORDER BY sort'), localities: q('SELECT id,name_en,name_hi,pin FROM localities ORDER BY sort'),
+  }));
+  const localityOf = v => { bad(!one('SELECT 1 x FROM localities WHERE id=?', String(v)), 'Choose your locality'); return String(v); };
+  const placeOf = b => { const ok = (v, max) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= max; bad(!ok(b?.lat, 90) || !ok(b?.lng, 180) || !ok(b?.accuracy, 1e7), 'Your location could not be found'); return [b.lat, b.lng]; };
+  app.patch('/api/me', user, (req, res) => {
+    const b = req.body || {};
+    if (b.name !== undefined) run('UPDATE users SET name=? WHERE id=?', text(b.name, 60, 'Enter your name'), req.uid);
+    if (b.locality !== undefined) run('UPDATE users SET locality=? WHERE id=?', localityOf(b.locality), req.uid);
+    res.json({});
+  });
+  // One current position, replaced each time. No history and no background tracking.
+  app.put('/api/me/location', user, (req, res) => { const p = placeOf(req.body); run('UPDATE users SET lat=?,lng=?,accuracy=?,located_at=? WHERE id=?', ...p, req.body.accuracy, now(), req.uid); res.json({}); });
+  app.delete('/api/me/location', user, (req, res) => { run('UPDATE users SET lat=NULL,lng=NULL,accuracy=NULL,located_at=NULL WHERE id=?', req.uid); res.json({}); });
+
+  // ---- khata rules ----
+  const balance = (shop, cust) => one(`SELECT COALESCE(SUM(CASE WHEN kind='udhar' THEN amount ELSE -amount END),0) b FROM khata_entries WHERE shop_id=? AND customer_id=?`, shop, cust).b;
+  // Khata orders already agreed but not handed over also use up the limit.
+  const reserved = (shop, cust, except = 0) => one(`SELECT COALESCE(SUM(total),0) r FROM orders WHERE shop_id=? AND customer_id=? AND method='khata' AND status IN ('approved','packed','out') AND id<>?`, shop, cust, except).r;
+  const khataFor = (shop, cust, except = 0) => {
+    const k = one('SELECT status,credit_limit FROM khata WHERE shop_id=? AND customer_id=?', shop, cust);
+    if (!k) return null;
+    const due = balance(shop, cust);
+    return { ...k, due, left: k.status === 'approved' ? Math.max(0, k.credit_limit - due - reserved(shop, cust, except)) : 0 };
+  };
+  const canKhata = (o, except) => { const k = khataFor(o.shop_id, o.customer_id, except); return !!k && k.status === 'approved' && k.left >= o.total; };
+  const entriesFor = (shop, cust) => q('SELECT id,kind,amount,order_id,note,flag,flag_note,reverses,at,EXISTS(SELECT 1 FROM khata_entries r WHERE r.reverses=e.id) reversed FROM khata_entries e WHERE shop_id=? AND customer_id=? ORDER BY id DESC', shop, cust);
+
+  // ---- customer: browse and compare ----
+  const SHOP = `s.id,s.name,s.name_hi,s.landmark,s.landmark_hi,s.opens,s.closes,s.is_open,s.delivers,s.lat,s.lng,u.phone,l.name_en locality,l.name_hi locality_hi`;
+  const FROM = 'FROM shops s JOIN users u ON u.id=s.owner_id JOIN localities l ON l.id=s.locality';
+  const metres = (a, b) => { const r = x => x * Math.PI / 180, h = Math.sin(r(b.lat - a.lat) / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(r(b.lng - a.lng) / 2) ** 2; return Math.round(12742000 * Math.asin(Math.sqrt(h))); };
+  app.get('/api/shops', user, (req, res) => {
+    const me = one('SELECT lat,lng,accuracy,locality FROM users WHERE id=?', req.uid);
+    const list = q(`SELECT ${SHOP},s.locality=? same,(SELECT COUNT(*) FROM items i WHERE i.shop_id=s.id AND i.in_stock=1) items ${FROM} WHERE s.status='approved' ORDER BY s.name`, me.locality ?? '');
+    // A very rough phone position would give a misleading distance, so it is ignored.
+    for (const s of list) s.distance = me.lat !== null && me.accuracy <= 1000 && s.lat !== null ? metres(me, s) : null;
+    list.sort((a, b) => b.is_open - a.is_open || (a.distance ?? Infinity) - (b.distance ?? Infinity) || b.same - a.same || 0);
+    res.json(list);
+  });
+  const openShop = id => { const s = one(`SELECT * FROM shops WHERE id=? AND status='approved'`, Number(id) || 0); bad(!s, 'Shop not found', 404); return s; };
+  app.get('/api/shops/:id', user, (req, res) => {
+    const shop = one(`SELECT ${SHOP} ${FROM} WHERE s.id=?`, openShop(req.params.id).id);
+    res.json({ shop, khata: khataFor(shop.id, req.uid), items: q(`SELECT p.*,i.price,i.in_stock FROM items i JOIN products p ON p.id=i.product_id JOIN categories c ON c.id=p.category_id WHERE i.shop_id=? ORDER BY c.sort,p.name_en,p.id`, shop.id) });
+  });
+  app.get('/api/find', user, (req, res) => {
+    const words = text(String(req.query.q ?? ''), 60).toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6);
+    res.json(!words.length ? [] : q(`SELECT p.*,i.price,s.id shop_id,s.name,s.name_hi shop_hi FROM items i JOIN products p ON p.id=i.product_id JOIN shops s ON s.id=i.shop_id
+      WHERE i.in_stock=1 AND s.status='approved' AND ${words.map(() => `instr(lower(p.name_en||' '||p.name_hi),?)>0`).join(' AND ')} ORDER BY s.is_open DESC,p.name_en,p.id,s.name LIMIT 30`, ...words));
+  });
+  const cleanLines = v => {
+    bad(!Array.isArray(v) || v.length > 100, 'Your list is empty');
+    const m = new Map();
+    for (const l of v) m.set(int(l?.productId, 1, 1e9, 'Item not found'), int(l?.qty, 1, 99, 'Enter a valid quantity'));
+    return m;
+  };
+  app.post('/api/match', user, (req, res) => {
+    const want = cleanLines(req.body?.lines);
+    const out = q(`SELECT ${SHOP} ${FROM} WHERE s.status='approved'`).map(shop => {
+      const have = new Map(q('SELECT product_id,price FROM items WHERE shop_id=? AND in_stock=1', shop.id).map(i => [i.product_id, i.price]));
+      let total = 0; const missing = [];
+      for (const [id, qty] of want) have.has(id) ? total += have.get(id) * qty : missing.push(id);
+      return { shop, total, found: want.size - missing.length, missing };
+    }).filter(m => m.found > 0);
+    out.sort((a, b) => b.shop.is_open - a.shop.is_open || b.found - a.found || a.total - b.total);
+    res.json(out);
+  });
+
+  // ---- orders ----
+  const event = (id, name, actor) => run('INSERT INTO order_events(order_id,event,actor,at) VALUES(?,?,?,?)', id, name, actor, now());
+  const move = (o, from, to, actor, extra = {}) => {
+    bad(!from.includes(o.status), 'This order has already moved on. Refresh and try again', 409);
+    const set = { ...extra, status: to, updated_at: now() };
+    run(`UPDATE orders SET ${Object.keys(set).map(k => `${k}=?`).join(',')} WHERE id=?`, ...Object.values(set), o.id);
+    event(o.id, to, actor);
+  };
+  // The handover code is only ever included for the customer.
+  const view = (o, who) => {
+    const { code, code_fails, code_locked_until, client_key, ...pub } = o;
+    const c = one('SELECT name,phone FROM users WHERE id=?', o.customer_id);
+    const s = one(`SELECT ${SHOP} ${FROM} WHERE s.id=?`, o.shop_id);
+    const v = { ...pub, customer: c, shop: s, lines: q('SELECT * FROM order_lines WHERE order_id=? ORDER BY id', o.id) };
+    if (['packed', 'out'].includes(o.status)) v.khata_ok = canKhata(o, o.id);
+    if (who === 'customer') {
+      if (['packed', 'out'].includes(o.status)) v.code = code;
+      if (o.status === 'quoted') v.khata = khataFor(o.shop_id, o.customer_id);
+    }
+    return v;
+  };
+  const RECENT = 'ORDER BY id DESC LIMIT 100';
+  const mine = req => { const o = one('SELECT * FROM orders WHERE id=? AND customer_id=?', Number(req.params.id) || 0, req.uid); bad(!o, 'Order not found', 404); return o; };
+  const shopOrder = (id, shopId) => { const o = one('SELECT * FROM orders WHERE id=? AND shop_id=?', Number(id) || 0, shopId); bad(!o, 'Order not found', 404); return o; };
+
+  app.post('/api/orders', user, (req, res) => {
+    const b = req.body || {};
+    const key = text(b.key, 60, 'Order not found');
+    const again = one('SELECT id FROM orders WHERE customer_id=? AND client_key=?', req.uid, key);
+    if (again) return res.json({ id: again.id });
+    const shop = openShop(b.shopId);
+    bad(!shop.is_open, 'This shop is closed right now');
+    bad(shop.owner_id === req.uid, 'You cannot order from your own shop');
+    bad(!['pickup', 'delivery'].includes(b.fulfilment), 'Choose pickup or delivery');
+    bad(b.fulfilment === 'delivery' && !shop.delivers, 'This shop does not deliver');
+    const address = b.fulfilment === 'delivery' ? text(b.address, 300, 'Enter your delivery address') : '';
+    const landmark = b.fulfilment === 'delivery' ? text(b.landmark, 100) : '', note = text(b.note, 300);
+    const extras = (Array.isArray(b.extras) ? b.extras : []).slice(0, 20).map(x => text(x, 80)).filter(Boolean);
+    const want = cleanLines(b.lines || []);
+    const lines = [];
+    for (const [id, qty] of want) {
+      const p = one('SELECT p.*,i.price FROM products p LEFT JOIN items i ON i.product_id=p.id AND i.shop_id=? AND i.in_stock=1 WHERE p.id=?', shop.id, id);
+      bad(!p, 'Item not found');
+      if (p.price || b.askMissing) lines.push([p.id, p.name_en, p.name_hi, p.size, qty, p.price]);
+    }
+    for (const x of extras) lines.push([null, x, x, '', 1, null]);
+    bad(!lines.length, 'Your list is empty');
+    const id = tx(db, () => {
+      const oid = Number(run(`INSERT INTO orders(client_key,shop_id,customer_id,fulfilment,address,landmark,note,status,code,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'placed',?,?,?)`,
+        key, shop.id, req.uid, b.fulfilment, address, landmark, note, digits(4), now(), now()).lastInsertRowid);
+      for (const [pid, en, hi, size, qty, price] of lines) run('INSERT INTO order_lines(order_id,product_id,name_en,name_hi,size,asked_qty,asked_price,qty,price) VALUES(?,?,?,?,?,?,?,?,?)', oid, pid, en, hi, size, qty, price, qty, price);
+      event(oid, 'placed', 'customer');
+      return oid;
+    });
+    res.json({ id });
+  });
+  app.get('/api/orders', user, (req, res) => res.json(q(`SELECT * FROM orders WHERE customer_id=? ${RECENT}`, req.uid).map(o => view(o, 'customer'))));
+  app.get('/api/orders/:id', user, (req, res) => res.json(view(mine(req), 'customer')));
+  app.post('/api/orders/:id/approve', user, (req, res) => {
+    const o = mine(req), { method } = req.body || {};
+    bad(!METHODS.includes(method), 'Choose how you will pay');
+    // The bill the customer saw must be the bill they approve.
+    bad(o.status === 'quoted' && req.body.total !== o.total, 'The bill has changed. Check it again', 409);
+    bad(o.status === 'quoted' && method === 'khata' && !canKhata(o), 'This bill is more than your khata limit');
+    tx(db, () => move(o, ['quoted'], 'approved', 'customer', { method }));
+    res.json({});
+  });
+  app.post('/api/orders/:id/cancel', user, (req, res) => { const o = mine(req); tx(db, () => move(o, ['placed', 'quoted', 'approved'], 'cancelled', 'customer')); res.json({}); });
+
+  // Used by the shop counter and by the delivery app.
+  const handover = (o, body, actor) => {
+    // Packed goes straight to handover. 'out' is only used by the delivery app (v2).
+    bad(!['packed', 'out'].includes(o.status), 'This order has already moved on. Refresh and try again', 409);
+    bad(!METHODS.includes(body?.method), 'Choose how they paid');
+    bad(o.code_locked_until > now(), 'Too many tries. Wait 10 minutes', 429);
+    if (String(body.code ?? '') !== o.code) {
+      const n = o.code_fails + 1;
+      run('UPDATE orders SET code_fails=?,code_locked_until=? WHERE id=?', n >= 5 ? 0 : n, n >= 5 ? now() + 600_000 : 0, o.id);
+      throw new Fail(400, 'Wrong code. Ask the customer to check it');
+    }
+    bad(body.method === 'khata' && !canKhata(o, o.id), 'Khata is not allowed for this bill');
+    tx(db, () => {
+      const payment_state = body.method === 'khata' ? 'khata' : actor === 'shop' ? 'confirmed' : 'collected';
+      move(o, ['packed', 'out'], 'done', actor, { method: body.method, payment_state });
+      if (body.method === 'khata') run(`INSERT INTO khata_entries(shop_id,customer_id,kind,amount,order_id,at) VALUES(?,?,'udhar',?,?,?)`, o.shop_id, o.customer_id, o.total, o.id, now());
+    });
+  };
+
+  // ---- customer khata ----
+  app.get('/api/khata', user, (req, res) => res.json(q('SELECT k.shop_id,s.name,s.name_hi,l.name_en locality,l.name_hi locality_hi FROM khata k JOIN shops s ON s.id=k.shop_id JOIN localities l ON l.id=s.locality WHERE k.customer_id=? ORDER BY s.name', req.uid)
+    .map(k => ({ ...k, ...khataFor(k.shop_id, req.uid), entries: entriesFor(k.shop_id, req.uid) }))));
+  app.post('/api/khata/request', user, (req, res) => {
+    const s = openShop(req.body?.shopId);
+    bad(s.owner_id === req.uid, 'You cannot open a khata at your own shop');
+    run(`INSERT OR IGNORE INTO khata(shop_id,customer_id,status) VALUES(?,?,'requested')`, s.id, req.uid);
+    res.json({});
+  });
+  app.post('/api/khata/entries/:id/flag', user, (req, res) => {
+    const e = one('SELECT * FROM khata_entries WHERE id=? AND customer_id=?', Number(req.params.id) || 0, req.uid);
+    bad(!e, 'Entry not found', 404); bad(e.kind === 'reversal' || one('SELECT 1 x FROM khata_entries WHERE reverses=?', e.id), 'This entry is already corrected');
+    run(`UPDATE khata_entries SET flag='open',flag_note=? WHERE id=?`, text(req.body?.note, 200, 'Say what is wrong'), e.id);
+    res.json({});
+  });
+
+  // ---- shopkeeper ----
+  const newDeliveryCode = () => { let c; do c = digits(6); while (one('SELECT 1 x FROM shops WHERE delivery_code=?', c)); return c; };
+  const DEV = /[\u0900-\u097F]/;
+  const clock = v => { bad(!/^([01]\d|2[0-3]):[0-5]\d$/.test(v), 'Choose opening and closing time'); return v; };
+  // If nothing was typed in Hindi, the team adds the Hindi name when approving.
+  const shopFields = (b, old) => { const inHi = text(b?.nameHi, 60), name = text(b?.name, 60) || inHi, landmark = text(b?.landmark, 100, 'Enter a landmark near your shop'); const hi = (v, was, wasHi) => DEV.test(v) ? v : v === was ? wasHi : '';
+    const keep = (v, was, wasHi) => wasHi && v === wasHi ? was : v;
+    bad(!name, 'Enter your shop name');
+    return [keep(name, old?.name, old?.name_hi), DEV.test(inHi) ? inHi : hi(name, old?.name, old?.name_hi), localityOf(b?.locality), keep(landmark, old?.landmark, old?.landmark_hi), hi(landmark, old?.landmark, old?.landmark_hi), clock(b?.opens), clock(b?.closes), b?.delivers ? 1 : 0]; };
+  app.post('/api/my/shop', user, (req, res) => {
+    bad(one('SELECT 1 x FROM shops WHERE owner_id=?', req.uid), 'You already have a shop');
+    run('INSERT INTO shops(name,name_hi,locality,landmark,landmark_hi,opens,closes,delivers,owner_id,delivery_code,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)', ...shopFields(req.body), req.uid, newDeliveryCode(), now());
+    res.json({});
+  });
+  app.put('/api/my/shop', owner, (req, res) => { run('UPDATE shops SET name=?,name_hi=?,locality=?,landmark=?,landmark_hi=?,opens=?,closes=?,delivers=? WHERE id=?', ...shopFields(req.body, req.shop), req.shop.id); res.json({}); });
+  app.put('/api/my/shop/location', owner, (req, res) => { run('UPDATE shops SET lat=?,lng=? WHERE id=?', ...placeOf(req.body), req.shop.id); res.json({}); });
+  app.post('/api/my/open', owner, (req, res) => { run('UPDATE shops SET is_open=? WHERE id=?', req.body?.open ? 1 : 0, req.shop.id); res.json({}); });
+  if (deliveryApp) app.post('/api/my/delivery-code', owner, (req, res) => {
+    tx(db, () => { run('UPDATE shops SET delivery_code=? WHERE id=?', newDeliveryCode(), req.shop.id); run('DELETE FROM sessions WHERE delivery_shop_id=?', req.shop.id); });
+    res.json({});
+  });
+
+  const active = (shopId, kind) => run('INSERT INTO shop_activity(shop_id,kind,at) VALUES(?,?,?)', shopId, kind, now());
+  app.get('/api/my/items', owner, (req, res) => res.json({
+    items: q('SELECT i.id,i.price,i.in_stock,p.id product_id,p.category_id,p.name_en,p.name_hi,p.size FROM items i JOIN products p ON p.id=i.product_id JOIN categories c ON c.id=p.category_id WHERE i.shop_id=? ORDER BY c.sort,p.name_en,p.id', req.shop.id),
+    templates: q('SELECT p.* FROM products p JOIN categories c ON c.id=p.category_id WHERE p.starter=1 AND p.id NOT IN (SELECT product_id FROM items WHERE shop_id=?) ORDER BY c.sort,p.name_en,p.id', req.shop.id),
+  }));
+  app.post('/api/my/items', owner, (req, res) => {
+    const b = req.body || {}, price = money(b.price);
+    tx(db, () => {
+      let pid = b.productId;
+      if (pid) bad(!one('SELECT 1 x FROM products WHERE id=?', Number(pid) || 0), 'Item not found');
+      else {
+        const name = text(b.name, 60, 'Enter the item name'), size = text(b.size, 20, 'Enter the size, like 1 kg'), hi = text(b.nameHi, 60) || name;
+        bad(!one('SELECT 1 x FROM categories WHERE id=?', String(b.category)), 'Choose a category');
+        // The same item typed in Hindi joins the ready-list item instead of making a second one.
+        const same = one('SELECT id FROM products WHERE name_hi=? AND lower(size)=lower(?) ORDER BY starter DESC,id', hi, size);
+        if (!same) run('INSERT OR IGNORE INTO products(category_id,name_en,name_hi,size,match_key) VALUES(?,?,?,?,?)', b.category, name, hi, size, matchKey(name, size));
+        pid = (same || one('SELECT id FROM products WHERE match_key=?', matchKey(name, size))).id;
+      }
+      bad(one('SELECT 1 x FROM items WHERE shop_id=? AND product_id=?', req.shop.id, pid), 'This item is already in your shop');
+      run('INSERT INTO items(shop_id,product_id,price,updated_at) VALUES(?,?,?,?)', req.shop.id, pid, price, now());
+      active(req.shop.id, 'add');
+    });
+    res.json({});
+  });
+  const myItem = req => { const i = one('SELECT * FROM items WHERE id=? AND shop_id=?', Number(req.params.id) || 0, req.shop.id); bad(!i, 'Item not found', 404); return i; };
+  app.patch('/api/my/items/:id', owner, (req, res) => {
+    const i = myItem(req), b = req.body || {};
+    run('UPDATE items SET price=?,in_stock=?,updated_at=? WHERE id=?', b.price === undefined ? i.price : money(b.price), b.inStock === undefined ? i.in_stock : b.inStock ? 1 : 0, now(), i.id);
+    active(req.shop.id, b.price === undefined ? 'stock' : 'price');
+    res.json({});
+  });
+  app.delete('/api/my/items/:id', owner, (req, res) => { run('DELETE FROM items WHERE id=?', myItem(req).id); active(req.shop.id, 'remove'); res.json({}); });
+
+  app.get('/api/my/orders', owner, (req, res) => res.json(q(`SELECT * FROM orders WHERE shop_id=? AND (status NOT IN ('done','cancelled','rejected') OR payment_state IN ('collected','missing') OR id IN (SELECT id FROM orders WHERE shop_id=? ${RECENT})) ORDER BY id DESC`, req.shop.id, req.shop.id).map(o => view(o, 'shop'))));
+  const act = (name, fn) => app.post(`/api/my/orders/:id/${name}`, owner, (req, res) => { fn(shopOrder(req.params.id, req.shop.id), req.body || {}); res.json({}); });
+  act('quote', (o, b) => {
+    const by = new Map((Array.isArray(b.lines) ? b.lines : []).map(l => [l?.id, l]));
+    let total = 0, any = false;
+    const next = q('SELECT id FROM order_lines WHERE order_id=?', o.id).map(({ id }) => {
+      const l = by.get(id); bad(!l, 'Check every item first');
+      if (!l.available) return [id, null];
+      const qty = int(l.qty, 1, 99, 'Enter a valid quantity'), price = money(l.price);
+      any = true; total += qty * price; return [id, qty, price];
+    });
+    bad(!any, 'Nothing is available. Decline the order instead');
+    bad(total > MAX_MONEY, 'Enter a valid amount');
+    tx(db, () => {
+      for (const [id, qty, price] of next) qty === null ? run('UPDATE order_lines SET available=0 WHERE id=?', id) : run('UPDATE order_lines SET qty=?,price=?,available=1 WHERE id=?', qty, price, id);
+      move(o, ['placed'], 'quoted', 'shop', { total });
+    });
+  });
+  act('reject', (o, b) => tx(db, () => move(o, ['placed'], 'rejected', 'shop', { reason: text(b.reason, 200) })));
+  act('cancel', (o, b) => tx(db, () => move(o, ['quoted', 'approved', 'packed', 'out'], 'cancelled', 'shop', { reason: text(b.reason, 200) })));
+  act('pack', o => tx(db, () => move(o, ['approved'], 'packed', 'shop')));
+  const sendOut = (o, actor) => { bad(o.fulfilment !== 'delivery', 'This order is for pickup'); tx(db, () => move(o, ['packed'], 'out', actor, { reason: '' })); };
+  act('send', o => sendOut(o, 'shop'));
+  act('handover', (o, b) => handover(o, b, 'shop'));
+  act('payment', (o, b) => {
+    bad(!['collected', 'missing'].includes(o.payment_state), 'This payment is already settled', 409);
+    const st = b.received ? 'confirmed' : 'missing';
+    tx(db, () => { run('UPDATE orders SET payment_state=? WHERE id=?', st, o.id); event(o.id, `payment_${st}`, 'shop'); });
+  });
+
+  app.get('/api/my/khata', owner, (req, res) => res.json(q('SELECT k.customer_id,u.name,u.phone FROM khata k JOIN users u ON u.id=k.customer_id WHERE k.shop_id=? ORDER BY u.name', req.shop.id)
+    .map(k => ({ ...k, ...khataFor(req.shop.id, k.customer_id), entries: entriesFor(req.shop.id, k.customer_id) }))));
+  app.post('/api/my/khata', owner, (req, res) => {
+    const phone = phoneOf(req.body?.phone), name = text(req.body?.name, 60, 'Enter the customer name'), limit = money(req.body?.limit);
+    tx(db, () => {
+      addUser(db, phone, name, now());
+      const c = one('SELECT id,name FROM users WHERE phone=?', phone);
+      if (!c.name) run('UPDATE users SET name=? WHERE id=?', name, c.id);
+      bad(c.id === req.uid, 'You cannot open a khata at your own shop');
+      bad(one(`SELECT 1 x FROM khata WHERE shop_id=? AND customer_id=? AND status<>'requested'`, req.shop.id, c.id), 'This customer already has a khata');
+      run(`INSERT INTO khata VALUES(?,?,'approved',?) ON CONFLICT DO UPDATE SET status='approved',credit_limit=excluded.credit_limit`, req.shop.id, c.id, limit);
+    });
+    res.json({});
+  });
+  const account = req => { const cid = Number(req.params.cid) || 0, k = khataFor(req.shop.id, cid); bad(!k, 'Khata not found', 404); return { cid, k }; };
+  app.put('/api/my/khata/:cid', owner, (req, res) => {
+    const { cid, k } = account(req), b = req.body || {};
+    bad(!['approved', 'stopped'].includes(b.status), 'Khata not found');
+    run('UPDATE khata SET status=?,credit_limit=? WHERE shop_id=? AND customer_id=?', b.status, b.status === 'approved' ? money(b.limit) : k.credit_limit, req.shop.id, cid);
+    res.json({});
+  });
+  app.post('/api/my/khata/:cid/entries', owner, (req, res) => {
+    const { cid, k } = account(req), b = req.body || {}, amount = money(b.amount), note = text(b.note, 100);
+    bad(!['udhar', 'payment'].includes(b.kind), 'Entry not found');
+    if (b.kind === 'udhar') { bad(k.status !== 'approved', 'This khata is stopped'); bad(amount > k.left, 'This goes over the khata limit'); }
+    else bad(amount > k.due, 'This is more than the amount due');
+    run('INSERT INTO khata_entries(shop_id,customer_id,kind,amount,note,at) VALUES(?,?,?,?,?,?)', req.shop.id, cid, b.kind, amount, note, now());
+    res.json({});
+  });
+  // Entries are never edited or deleted. A mistake gets an opposite entry, so both sides keep the full history.
+  app.post('/api/my/khata/entries/:id/resolve', owner, (req, res) => {
+    const e = one('SELECT * FROM khata_entries WHERE id=? AND shop_id=?', Number(req.params.id) || 0, req.shop.id);
+    bad(!e, 'Entry not found', 404); bad(e.kind === 'reversal' || one('SELECT 1 x FROM khata_entries WHERE reverses=?', e.id), 'This entry is already corrected');
+    tx(db, () => {
+      if (req.body?.reverse) run(`INSERT INTO khata_entries(shop_id,customer_id,kind,amount,order_id,reverses,at) VALUES(?,?,'reversal',?,?,?,?)`, e.shop_id, e.customer_id, e.kind === 'udhar' ? e.amount : -e.amount, e.order_id, e.id, now());
+      run('UPDATE khata_entries SET flag=? WHERE id=?', e.flag ? (req.body?.reverse ? 'fixed' : 'kept') : '', e.id);
+    });
+    res.json({});
+  });
+
+  // ---- delivery app: parked until v2 ----
+  if (deliveryApp) {
+  app.get('/api/delivery/orders', helper, (req, res) => res.json({
+    shop: one('SELECT s.name,l.name_en locality FROM shops s JOIN localities l ON l.id=s.locality WHERE s.id=?', req.shopId),
+    orders: q(`SELECT * FROM orders WHERE shop_id=? AND fulfilment='delivery' AND (status IN ('packed','out') OR (status='done' AND updated_at>?)) ORDER BY id`, req.shopId, now() - 12 * 3600_000).map(o => view(o, 'helper')),
+  }));
+  app.post('/api/delivery/orders/:id/start', helper, (req, res) => { sendOut(shopOrder(req.params.id, req.shopId), 'helper'); res.json({}); });
+  app.post('/api/delivery/orders/:id/handover', helper, (req, res) => {
+    const o = shopOrder(req.params.id, req.shopId);
+    bad(o.fulfilment !== 'delivery', 'This order is for pickup');
+    handover(o, req.body, 'helper'); res.json({});
+  });
+  app.post('/api/delivery/orders/:id/failed', helper, (req, res) => {
+    const o = shopOrder(req.params.id, req.shopId), reason = text(req.body?.reason, 200, 'Choose a reason');
+    tx(db, () => move(o, ['out'], 'packed', 'helper', { reason })); res.json({});
+  });
+
+  }
+
+  adminRoutes(app, { db, q, one, run, now, adminCode, guard, sessionOf, Fail, bad, text, phoneOf });
+
+  app.use('/api', (_req, _res) => { throw new Fail(404, 'Not found'); });
+  if (dist) { if (deliveryApp) app.use('/delivery', express.static(path.join(dist, 'delivery'))); app.use('/team', express.static(path.join(dist, 'team'))); app.use(express.static(path.join(dist, 'main'))); }
+  app.use((e, _req, res, _next) => {
+    const status = e.status || 500;
+    if (status === 500) console.error(e);
+    res.status(status).json({ error: e instanceof Fail ? e.message : 'Something went wrong. Try again' });
+  });
+  return app;
+}

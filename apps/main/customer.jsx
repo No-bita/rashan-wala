@@ -1,0 +1,169 @@
+import { useContext, useEffect, useState } from 'react';
+import { Banknote, Check, ChevronRight, CircleCheck, ClipboardList, Clock, Globe, House, LocateFixed, MapPin, NotebookText, Phone, Plus, ReceiptText, ShieldCheck, ShoppingBasket, Smartphone, Store, UserRound, X } from 'lucide-react';
+import { Btn, Field, Form, LangPick, Pack, Sheet, State, Stepper, clock, day, far, landmarkOf, locate, mapsLink, methodName, nameOf, placeName, rs, shopName, sizeOf, t, toast, useAlert, when } from '../../shared/core.jsx';
+import { Me, STATUS, address, api, basket, clearBasket, count, editBasket, go, role, setQty, signOut, useLive, useRoute } from './session.js';
+import { Cats, Choice, Lines, SearchBox, Tabs, Top, finder } from './parts.jsx';
+import { Entry } from './khata.jsx';
+import { Invite } from './invite.jsx';
+
+const OVER = ['done', 'cancelled', 'rejected'];
+const OpenTag = ({ s }) => <span className={`tag ${s.is_open ? 'ok' : ''}`}>{s.is_open ? t('Open now') : t('Closed now')}</span>;
+const CallShop = ({ s }) => <a className="btn line" href={`tel:${s.phone}`}><Phone size={20} />{t('Call the shop')}</a>;
+
+export function Customer() {
+  const route = useRoute(), orders = useLive('/orders');
+  useAlert(orders.data?.filter(o => o.status === 'quoted').map(o => o.id), t('Check the final bill'));
+  const [, page, id, extra] = route.split('/');
+  const active = orders.data?.filter(o => !OVER.includes(o.status)).length;
+  const tab = { khata: '/khata', orders: '/orders', order: '/orders', me: '/me' }[page] || '/';
+  const full = ['shop', 'basket', 'checkout', 'place'].includes(page);
+  return <div className={`app ${full ? 'full' : ''}`}>
+    {page === 'shop' ? <Storefront key={id} id={id} find={extra} /> : page === 'basket' ? <Basket /> : page === 'checkout' ? <Checkout reload={orders.reload} /> : page === 'place' ? <Place /> :
+      page === 'orders' ? <Orders live={orders} /> : page === 'order' ? <Order key={id} id={id} reloadAll={orders.reload} /> : page === 'khata' ? <Khata /> : page === 'me' ? <Profile /> : <Home />}
+    {!full && <Tabs at={tab} items={[['/', House, 'Home'], ['/khata', NotebookText, 'Khata'], ['/orders', ClipboardList, 'Orders', active], ['/me', UserRound, 'Profile']]} />}
+  </div>;
+}
+
+// Locality is one tap. The phone's current position is optional.
+export function Place({ first }) {
+  const me = useContext(Me), [pick, set] = useState(me.user.locality), saved = me.user.located_at;
+  return <div className={first ? 'app full' : ''}><Top back={first ? () => role.set(null) : '/'} title={t('Where are you now?')} /><main className="main has-foot">
+    <div className="card mint"><div className="row"><i className="ic"><LocateFixed /></i><div className="grow"><h3>{saved ? t('Location saved') : t('See the nearest shops first')}</h3><small>{saved ? when(saved) : t('This is optional.')}</small></div></div>
+      <Btn kind={saved ? 'line' : 'main'} onClick={async () => { await api('PUT', '/me/location', await locate()); await me.reload(); }}>{saved ? t('Update my location') : t('Use my current location')}</Btn>
+      <small>{t('Shopkeepers cannot see your exact location. When our delivery app starts, only your delivery person will.')}</small>
+      {saved && <Btn kind="stop" onClick={async () => { await api('DELETE', '/me/location'); await me.reload(); toast(t('Location deleted')); }}>{t('Delete my location')}</Btn>}</div>
+    <h2>{t('Choose your locality')}</h2>
+    <div className="rows" role="radiogroup" aria-label={t('Choose your locality')}>{me.localities.map(l => <label className="row radio" key={l.id}><input type="radio" name="locality" checked={pick === l.id} onChange={() => set(l.id)} /><i className="ic"><MapPin /></i><div className="grow"><h3>{nameOf(l)}</h3><small>{t('PIN')} {l.pin}</small></div>{pick === l.id && <CircleCheck className="yes" size={28} />}</label>)}</div>
+  </main><div className="foot"><Btn disabled={!pick} onClick={async () => { await api('PATCH', '/me', { locality: pick }); await me.reload(); go('/'); }}>{t('Continue')}</Btn></div></div>;
+}
+
+function Home() {
+  const me = useContext(Me), b = basket.use(), shops = useLive('/shops', 60000), [q, setQ] = useState(''), [found, setFound] = useState(null), s = q.trim();
+  useEffect(() => { shops.reload(); }, [me.user.located_at, me.user.locality]);
+  useEffect(() => { setFound(null); if (!s) return; let on = true; const i = setTimeout(() => api('GET', `/find?q=${encodeURIComponent(s.slice(0, 60))}`).then(d => on && setFound(d), e => on && toast(t(e.message), 'bad')), 300); return () => { on = false; clearTimeout(i); }; }, [s]);
+  const shown = (shops.data || []).filter(x => `${x.name} ${x.name_hi} ${x.locality} ${x.locality_hi}`.toLowerCase().includes(s.toLowerCase()));
+  return <><header className="top home"><button className="row" onClick={() => go('/place')}><i className="sq"><MapPin /></i><div className="grow"><small>{t('Rashan-Wala')}</small><h3>{nameOf(me.localities.find(l => l.id === me.user.locality))}</h3></div><span className="link">{t('Change')}</span></button><SearchBox q={q} set={setQ} label={t('Search shop or item')} /></header>
+    <main className={`main ${count(b) ? 'has-dock' : ''}`}><State live={shops}>
+      {s && found?.length > 0 && <><h2>{t('Items')}</h2><div className="rows">{found.map(p => <button className="row" key={`${p.shop_id}-${p.id}`} onClick={() => go(`/shop/${p.shop_id}/${encodeURIComponent(nameOf(p))}`)}><Pack p={p} /><div className="grow"><h3>{nameOf(p)}</h3><small>{sizeOf(p)} · {shopName({ name: p.name, name_hi: p.shop_hi })}</small></div><span className="amt">{rs(p.price)}</span></button>)}</div></>}
+      {(!s || shown.length > 0) && <h2>{s ? t('Shops') : t('Shops near you')}</h2>}
+      {!s && !shown.length && <p className="quiet">{t('No shops here yet.')}</p>}
+      {s && found?.length === 0 && !shown.length && <p className="quiet">{t('Nothing found. Open a shop and type what you need in the basket.')}</p>}
+      {shown.map(x => <button className="card shop" key={x.id} onClick={() => go(`/shop/${x.id}`)}><i className={`ic lg ${x.is_open ? '' : 'off'}`}><Store size={30} /></i><div className="grow"><h3>{shopName(x)}</h3><p className="where">{placeName(x)}</p>{x.distance !== null && <small>{far(x.distance)}</small>}<div className="tg"><OpenTag s={x} /><span className="tag white"><ShieldCheck size={15} />{t('Verified')}</span></div></div><ChevronRight /></button>)}
+    </State></main>
+    {count(b) > 0 && <div className="dock"><Btn onClick={() => go('/basket')}><ShoppingBasket size={22} />{t('View basket: {n} items', { n: count(b) })}</Btn></div>}</>;
+}
+
+export function Storefront({ id, find, preview }) {
+  const live = useLive(`/shops/${id}`, 60000), b = basket.use(), [q, setQ] = useState(() => { try { return decodeURIComponent(find || ''); } catch { return ''; } }), [cat, setCat] = useState(''), [swap, setSwap] = useState(null);
+  const { shop, items = [] } = live.data || {}, here = b.shop?.id === shop?.id, lines = here ? b.lines : {}, stock = items.filter(i => i.in_stock);
+  const total = stock.reduce((s, i) => s + (lines[i.id] || 0) * i.price, 0), n = here ? count(b) : 0, list = items.filter(finder(q.trim(), cat));
+  const add = i => b.shop && !here ? setSwap(i) : setQty(shop, i.id, 1);
+  return <><Top back={preview ? '/shop' : '/'} title={shop ? shopName(shop) : ''} sub={shop && `${landmarkOf(shop)}, ${placeName(shop)}`} right={shop && <a className="icon grey" aria-label={t('Call the shop')} href={`tel:${shop.phone}`}><Phone size={22} /></a>} />
+    <main className="main has-foot"><State live={live}>{shop && <>
+      {preview && <p className="card gold">{t('This is how customers see your shop.')}</p>}<div className="tg"><OpenTag s={shop} /><span className="tag white"><Clock size={15} />{clock(shop.opens)} – {clock(shop.closes)}</span><span className="tag white">{shop.delivers ? t('Delivers home') : t('Pick up only')}</span></div>
+      <SearchBox q={q} set={setQ} label={t('Search in this shop')} /><Cats cat={cat} set={setCat} only={new Set(items.map(i => i.category_id))} />
+      {!items.length ? <p className="quiet">{t('This shop has not added items yet.')}</p> : !list.length ? <p className="quiet">{t('Not found here. Type it in the basket and the shop will check.')}</p> :
+        <div className="rows">{list.map(p => <div className="row" key={p.id}><Pack p={p} /><div className="grow"><h3>{nameOf(p)}</h3><small>{sizeOf(p)}</small><span className="amt">{rs(p.price)}</span></div>{!p.in_stock ? <span className="tag">{t('Finished')}</span> : preview ? null : lines[p.id] ? <Stepper qty={lines[p.id]} set={v => setQty(shop, p.id, v)} /> : <Btn kind="small" aria-label={`${t('Add')}: ${nameOf(p)} ${sizeOf(p)}`} onClick={() => add(p)}><Plus size={18} />{t('Add')}</Btn>}</div>)}</div>}
+    </>}</State></main>
+    {shop && !preview && <div className="foot bar">{n > 0 && <div><small>{t('{n} items', { n })}</small><b>{rs(total)}</b></div>}<Btn disabled={!shop.is_open} kind={n ? 'main' : 'line'} onClick={() => { go(n ? '/basket' : `/basket/${shop.id}`); }}>{!shop.is_open ? t('Closed now') : n ? <><ShoppingBasket size={22} />{t('View basket')}</> : t('Type what you need')}</Btn></div>}
+    {swap && <Sheet title={t('Start a new basket?')} close={() => setSwap(null)}><p>{t('Your basket has items from {shop}. One order goes to one shop.', { shop: shopName(b.shop) })}</p><Btn onClick={() => { setQty(shop, swap.id, 1); setSwap(null); }}>{t('Start a new basket')}</Btn><Btn kind="line" onClick={() => setSwap(null)}>{t('Keep the old basket')}</Btn></Sheet>}</>;
+}
+
+// A basket line is only charged if the shop still has it.
+const useBasketShop = id => { const live = useLive(`/shops/${id}`, 60000), b = basket.use(), items = new Map((live.data?.items || []).map(i => [i.id, i])); const lines = Object.entries(b.lines).map(([k, qty]) => ({ p: items.get(Number(k)), id: Number(k), qty })); const have = lines.filter(l => l.p?.in_stock); return { live, b, shop: live.data?.shop, lines, have, total: have.reduce((s, l) => s + l.p.price * l.qty, 0) }; };
+
+function Basket() {
+  const forShop = Number(useRoute().split('/')[2]) || null, { shop: kept } = basket.use(), id = forShop || kept?.id;
+  if (!id) return <><Top back="/" title={t('Your basket')} /><main className="main"><p className="quiet">{t('Your basket is empty.')}</p><Btn onClick={() => go('/')}>{t('See shops')}</Btn></main></>;
+  return <BasketOf key={id} id={id} />;
+}
+function BasketOf({ id }) {
+  const { live, b, shop, lines, have, total } = useBasketShop(id), other = b.shop && shop && b.shop.id !== shop.id, mine = other ? [] : lines, extras = other ? [] : b.extras;
+  return <><Top back={`/shop/${id}`} title={t('Your basket')} sub={shop && shopName(shop)} /><main className="main has-foot"><State live={live}>{shop && <>
+    {other && <p className="card gold">{t('Your basket has items from {shop}. Adding here starts a new one.', { shop: shopName(b.shop) })}</p>}
+    {(mine.length > 0 || extras.length > 0) && <div className="rows">{mine.map(l => l.p?.in_stock ? <div className="row" key={l.id}><Pack p={l.p} /><div className="grow"><h3>{nameOf(l.p)}</h3><small>{sizeOf(l.p)}</small><span className="amt">{rs(l.p.price * l.qty)}</span></div><Stepper qty={l.qty} set={v => setQty(shop, l.id, v)} /></div>
+      : <div className="row" key={l.id}><div className="grow"><h3 className="strike">{l.p ? nameOf(l.p) : t('This item')}</h3><b className="was">{t('Finished. It will not be ordered.')}</b></div><button className="icon" aria-label={t('Remove')} onClick={() => setQty(shop, l.id, 0)}><X /></button></div>)}
+      {extras.map((x, i) => <div className="row" key={i}><Pack p={{}} /><div className="grow"><h3>{x}</h3><small>{t('The shop will tell you the price')}</small></div><button className="icon" aria-label={`${t('Remove')} ${x}`} onClick={() => editBasket(v => ({ ...v, extras: v.extras.filter((_, j) => j !== i) }))}><X /></button></div>)}
+      <div className="row"><h3 className="grow">{t('Estimated total')}</h3><span className="amt total">{rs(total)}</span></div></div>}
+    <h2>{t('Anything else?')}</h2>
+    <form className="row" onSubmit={e => { e.preventDefault(); const v = e.target.x.value.trim(); if (!v) return; if (extras.length >= 20) return toast(t('You can type up to 20 items'), 'bad'); editBasket(o => ({ shop: { id: shop.id, name: shop.name, name_hi: shop.name_hi }, lines: other ? {} : o.lines, extras: [...extras, v] })); e.target.reset(); }}><div className="grow"><input name="x" maxLength={80} aria-label={t('Type it here, like 6 lemons')} placeholder={t('Type it here, like 6 lemons')} /></div><button className="btn small">{t('Add')}</button></form>
+    <small>{t('The shop will tell you the price.')}</small>
+  </>}</State></main>{shop && <div className="foot"><Btn disabled={!shop.is_open || (!(have.length && !other) && !extras.length)} onClick={() => go('/checkout')}>{shop.is_open ? t('Continue') : t('Closed now')}</Btn></div>}</>;
+}
+
+function Checkout({ reload }) { const b = basket.use(); return b.shop ? <Send id={b.shop.id} reload={reload} /> : <Basket />; }
+function Send({ id, reload }) {
+  const { live, b, shop, have } = useBasketShop(id), [how, setHow] = useState(null), home = address.get(), way = how || (shop?.delivers ? 'delivery' : 'pickup');
+  return <><Top back="/basket" title={t('How will you get it?')} sub={shop && shopName(shop)} /><main className="main"><State live={live}>{shop && <Form label={t('Send order to shop')} onSubmit={async f => {
+    const r = await api('POST', '/orders', { key: b.key, shopId: shop.id, lines: have.map(l => ({ productId: l.id, qty: l.qty })), extras: b.extras, askMissing: true, fulfilment: way, address: f.address, landmark: f.landmark, note: f.note });
+    if (way === 'delivery') address.set({ address: f.address, landmark: f.landmark }); go(`/order/${r.id}`); clearBasket(); reload(); }}>
+    <Choice name={t('How will you get it?')} value={way} set={setHow} options={[{ id: 'delivery', Icon: House, label: t('Home delivery'), sub: shop.delivers ? t('The shop brings it home') : t('This shop does not deliver'), off: !shop.delivers }, { id: 'pickup', Icon: Store, label: t('Pick up'), sub: t('You collect it') }]} />
+    {way === 'delivery' && <><Field label={t('Home address')} name="address" maxLength={300} required defaultValue={home.address} /><Field label={t('Landmark')} placeholder={t('Like: near Shiv Mandir')} name="landmark" maxLength={100} defaultValue={home.landmark} /></>}
+    <Field label={t('Note for the shop')} placeholder={t('Like: after 5 pm')} name="note" maxLength={300} />
+    <div className="card mint"><div className="row"><i className="ic"><ReceiptText /></i><p className="grow">{t('The shop first sends a final bill. Nothing is packed until you approve it.')}</p></div></div></Form>}</State></main></>;
+}
+
+function Orders({ live }) {
+  const os = live.data || [], now = os.filter(o => !OVER.includes(o.status)), past = os.filter(o => OVER.includes(o.status));
+  return <main className="main page"><h1>{t('Orders')}</h1><State live={live}>{!os.length && <><p className="quiet">{t('No orders yet.')}</p><Btn onClick={() => go('/')}>{t('See shops')}</Btn></>}
+    {now.length > 0 && <h2>{t('Current')}</h2>}{now.map(o => <button key={o.id} className={`card shop ${o.status === 'quoted' ? 'gold' : ''}`} onClick={() => go(`/order/${o.id}`)}><i className="ic lg"><ReceiptText size={28} /></i><div className="grow"><h3>{shopName(o.shop)}</h3><small>{[t('Order {n}', { n: o.id }), t('{n} items', { n: o.lines.length }), o.total && rs(o.total)].filter(Boolean).join(' · ')}</small><div className="tg"><span className={`tag ${o.status === 'quoted' ? 'gold' : 'ok'}`}>{t(STATUS(o))}</span></div></div><ChevronRight /></button>)}
+    {past.length > 0 && <><h2>{t('Past orders')}</h2><div className="rows">{past.map(o => <button className="row" key={o.id} onClick={() => go(`/order/${o.id}`)}><div className="grow"><h3>{shopName(o.shop)}</h3><small>{day(o.created_at)}</small><div className="tg"><span className={`tag ${o.status === 'done' ? 'ok' : ''}`}>{t(STATUS(o))}</span></div></div>{o.total && <span className="amt">{rs(o.total)}</span>}</button>)}</div></>}
+  </State></main>;
+}
+
+const STEPS = { placed: 1, quoted: 2, approved: 3, packed: 4, out: 4, done: 5 };
+const Track = ({ o }) => { const at = STEPS[o.status]; return <ol className="card track">{[t('Order to shop'), t('Final bill from shop'), t('Your approval'), t('Packing'), t('Items to you')].map((x, i) => <li key={x} className={i < at ? 'dn' : i === at ? 'nw' : ''} aria-current={i === at ? 'step' : undefined}><i>{i < at && <Check size={16} />}</i>{x}</li>)}</ol>; };
+
+function Order({ id, reloadAll }) {
+  const live = useLive(`/orders/${id}`), o = live.data, [method, set] = useState(null), [sure, setSure] = useState(false);
+  const post = async (p, b) => { try { await api('POST', `/orders/${id}/${p}`, b); } finally { await live.reload(); reloadAll(); } };
+  const k = o?.khata, quoted = o?.status === 'quoted', stop = <Btn kind="stop" onClick={() => setSure(true)}>{t('Cancel order')}</Btn>, pays = o?.method === 'khata' ? t('{p} will go to khata', { p: rs(o.total) }) : o && t('Pay {p} by {m}', { p: rs(o.total || 0), m: methodName(o.method) });
+  return <><Top back="/orders" title={o ? t(STATUS(o)) : ''} sub={o && `${t('Order {n}', { n: o.id })} · ${shopName(o.shop)}`} /><main className={`main ${quoted ? 'has-foot high' : ''}`}><State live={live}>{o && <>
+    {o.status === 'placed' && <div className="card cen"><i className="big"><Clock size={40} /></i><h2>{t('Order sent')}</h2><p>{t('The final bill will appear here.')}</p></div>}
+    {o.code && <div className="codebox"><small>{t('Your code')}</small><b>{o.code}</b><small>{t('Give this code only after you get your items.')}</small></div>}
+    {o.reason && <div className="card"><small>{t('Shop says')}</small><h3>{t(o.reason)}</h3></div>}
+    {quoted && <><Lines o={o} pictures={Pack} /><h2>{t('How will you pay?')}</h2>
+      <Choice name={t('How will you pay?')} value={method} set={set} options={[{ id: 'cash', Icon: Banknote, label: t('Cash') }, { id: 'upi', Icon: Smartphone, label: t('UPI') }, k?.status === 'approved' && { id: 'khata', Icon: NotebookText, label: t('Khata'), sub: k.left < o.total ? t('Over the limit. {p} left', { p: rs(k.left) }) : t('{p} left', { p: rs(k.left) }), off: k.left < o.total }]} />{method !== 'khata' && <small>{t('Pay the shop directly when you get your items.')}</small>}</>}
+    {!quoted && !['cancelled', 'rejected'].includes(o.status) && <Track o={o} />}
+    {['approved', 'packed', 'out'].includes(o.status) && <div className="card"><div className="row"><i className="ic">{o.method === 'khata' ? <NotebookText /> : <Banknote />}</i><h3 className="grow">{pays}</h3></div></div>}
+    {o.status === 'done' && <div className="card"><h3>{o.method === 'khata' ? t('{p} added to khata', { p: rs(o.total) }) : t('Paid {p} by {m}', { p: rs(o.total), m: methodName(o.method) })}</h3>{o.method !== 'khata' && <p>{o.payment_state === 'confirmed' ? t('The shop has confirmed your payment.') : o.payment_state === 'missing' ? t('The shop says this payment has not reached them. Please talk to the shop.') : t('Waiting for the shop to confirm the payment.')}</p>}</div>}
+    {o.status === 'done' && <Invite />}
+    {!quoted && <details className="card"><summary>{t('See items')} · {t('{n} items', { n: o.lines.length })}</summary><Lines o={o} /></details>}
+    <CallShop s={o.shop} />
+    {o.fulfilment === 'pickup' && !OVER.includes(o.status) && <a className="btn line" href={mapsLink(o.shop.lat !== null ? `${o.shop.lat},${o.shop.lng}` : `${o.shop.name}, ${o.shop.landmark}, ${o.shop.locality}`)} target="_blank" rel="noreferrer"><MapPin size={20} />{t('Directions')}</a>}
+    {['placed', 'approved'].includes(o.status) && stop}
+    {sure && <Sheet title={t('Cancel this order?')} close={() => setSure(false)}><Btn onClick={async () => { setSure(false); await post('cancel'); }}>{t('Yes, cancel it')}</Btn><Btn kind="line" onClick={() => setSure(false)}>{t('Keep order')}</Btn></Sheet>}
+  </>}</State></main>{quoted && <div className="foot above"><Btn disabled={!method} onClick={async () => { await post('approve', { method, total: o.total }); toast(t('Bill approved')); }}>{method ? t('Approve bill of {p}', { p: rs(o.total) }) : t('Choose how you will pay')}</Btn>{stop}</div>}</>;
+}
+
+function Khata() {
+  const live = useLive('/khata'), [flag, setFlag] = useState(null), [ask, setAsk] = useState(false), ks = live.data || [];
+  if (flag) return <Wrong {...flag} close={() => setFlag(null)} done={live.reload} />;
+  return <main className="main page"><h1>{t('My khata')}</h1><State live={live}>{!ks.length && <p className="quiet">{t('You have no khata yet. Ask a shop you know.')}</p>}
+    {ks.map(k => k.status === 'requested' ? <div className="card shop" key={k.shop_id}><i className="ic lg"><Store size={28} /></i><div className="grow"><h3>{shopName(k)}</h3><small>{t('Waiting for the shop to approve')}</small></div></div> : <section key={k.shop_id}>
+      <div className="sum"><p>{shopName(k)} · {placeName(k)}</p><small>{k.due < 0 ? t('The shop owes you') : t('You owe')}</small><b>{rs(Math.abs(k.due))}</b><p>{k.status === 'stopped' ? t('Khata stopped') : `${t('Limit {p}', { p: rs(k.credit_limit) })} · ${t('You can still use {p}', { p: rs(k.left) })}`}</p></div>
+      <div className="rows">{!k.entries.length && <p>{t('No entries yet.')}</p>}{k.entries.map(e => <Entry key={e.id} e={e} mine>{!e.flag && !e.reversed && e.kind !== 'reversal' && <button className="link" onClick={() => { setFlag({ e, k }); scrollTo(0, 0); }}>{t('Something wrong?')}</button>}</Entry>)}</div></section>)}
+    <Btn kind="line" onClick={() => setAsk(true)}><Plus size={20} />{ks.length ? t('Ask another shop for khata') : t('Ask a shop for khata')}</Btn>
+    {ask && <AskKhata has={new Set(ks.map(k => k.shop_id))} close={() => setAsk(false)} done={live.reload} />}
+  </State></main>;
+}
+function AskKhata({ has, close, done }) {
+  const me = useContext(Me), live = useLive('/shops', 0), list = live.data?.filter(s => !has.has(s.id) && s.id !== me.shop?.id);
+  return <Sheet title={t('Which shop?')} close={close}><State live={live}>{list?.length === 0 && <p>{t('No other shops right now.')}</p>}{list?.map(s => <div className="row" key={s.id}><div className="grow"><h3>{shopName(s)}</h3><small>{placeName(s)}</small></div><Btn kind="small" aria-label={`${t('Ask')}: ${shopName(s)}`} onClick={async () => { await api('POST', '/khata/request', { shopId: s.id }); await done(); toast(t('Khata request sent')); close(); }}>{t('Ask')}</Btn></div>)}</State></Sheet>;
+}
+function Wrong({ e, k, close, done }) {
+  const [why, set] = useState(null), reasons = [['The amount is wrong', t('The amount is wrong')], ['I did not take these items', t('I did not take these items')], ['I have already paid', t('I have already paid')], ['', t('Something else')]];
+  return <><Top back={close} title={t('What is wrong?')} sub={shopName(k)} /><main className="main"><div className="rows"><Entry e={e} mine /></div>
+    <Form label={t('Tell the shop')} onSubmit={async f => { if (why === null) throw new Error('Say what is wrong'); await api('POST', `/khata/entries/${e.id}/flag`, { note: why || f.note }); await done(); toast(t('The shop has been told')); close(); }}>
+      <div className="rows" role="radiogroup" aria-label={t('What is wrong?')}>{reasons.map(([id, x]) => <label className="row radio" key={x}><input type="radio" name="why" checked={why === id} onChange={() => set(id)} /><i className="dot" /><h3 className="grow">{x}</h3></label>)}</div>
+      {why === '' && <Field label={t('Say what is wrong')} name="note" maxLength={200} required autoFocus />}<small>{t('The entry is not deleted. Any correction is shown to both of you.')}</small></Form></main></>;
+}
+
+function Profile() {
+  const me = useContext(Me), [sheet, set] = useState(false), at = me.user.located_at;
+  return <main className="main page"><h1 className="hide">{t('Profile')}</h1><div className="card shop"><i className="ic lg"><UserRound size={30} /></i><div className="grow"><h2>{me.user.name}</h2><small>{me.user.phone}</small></div></div>
+    <div className="rows"><div className="row"><MapPin className="yes" /><div className="grow"><h3>{t('Your locality')}</h3><small>{nameOf(me.localities.find(l => l.id === me.user.locality))}</small><small>{at ? t('Current location saved: {x}', { x: when(at) }) : t('Current location not shared')}</small></div><button className="link" aria-label={`${t('Change')}: ${t('Your locality')}`} onClick={() => go('/place')}>{t('Change')}</button></div>
+      <div className="row"><Globe className="yes" /><div className="grow"><h3>{t('Language')}</h3><small>{t('English')}</small></div><button className="link" aria-label={`${t('Change')}: ${t('Language')}`} onClick={() => set(true)}>{t('Change')}</button></div></div>
+    <Invite /><Btn kind="sell" onClick={() => { go('/'); role.set('shop'); }}><Store size={22} />{t('Switch to shopkeeper')}</Btn><Btn kind="stop" onClick={signOut}>{t('Log out')}</Btn>
+    {sheet && <Sheet title={t('Language')} close={() => set(false)}><LangPick /></Sheet>}</main>;
+}

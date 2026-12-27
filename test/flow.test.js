@@ -1,0 +1,210 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { addUser, giveCode } from '../server/db.js';
+import { openDb } from '../server/node-db.js';
+import { dump, load } from '../server/backup.js';
+import { serve } from './serve.js';
+
+async function setup() {
+  const db = openDb(':memory:'), clock = { t: Date.now() };
+  const srv = await serve(db, { adminCode: 'team-code-9', deliveryApp: true, now: () => clock.t });
+  const as = token => async (method, path, body) => {
+    const r = await srv.fetch('/api' + path, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: body && JSON.stringify(body) });
+    return { s: r.status, ...{ d: await r.json() } };
+  };
+  const anon = as('');
+  const codes = {}, login = async (phone, ref) => { codes[phone] ||= giveCode(db, addUser(db, phone, 'Name', clock.t)); return as((await anon('POST', '/login', { phone, code: codes[phone], ref })).d.token); };
+  const team = as((await anon('POST', '/team/login', { code: 'team-code-9' })).d.token);
+  const [ram, gupta, asha, imran] = await Promise.all(['1000000001', '1000000002', '1000000011', '1000000012'].map(login));
+  for (const [o, n] of [[ram, 'Ram'], [gupta, 'Gupta']]) await o('POST', '/my/shop', { name: n, locality: 'main-road', landmark: 'A', opens: '08:00', closes: '20:00', delivers: true });
+  for (const id of [1, 2]) await team('POST', `/team/shops/${id}`, { status: 'approved', name_hi: 'दुकान', landmark_hi: 'पास' });
+  await ram('POST', '/my/items', { productId: 1, price: 27000 });
+  await ram('POST', '/my/items', { productId: 2, price: 52000 });
+  await gupta('POST', '/my/items', { productId: 1, price: 26000 });
+  const code = db.prepare('SELECT delivery_code c FROM shops WHERE id=1').get().c;
+  const helper = as((await anon('POST', '/delivery/login', { code })).d.token);
+  let k = 0;
+  const place = async (extra = {}, who = asha) => (await who('POST', '/orders', { key: `k${++k}`, shopId: 1, lines: [{ productId: 1, qty: 2 }], fulfilment: 'delivery', address: 'Home', ...extra })).d.id;
+  const quote = async (id, edit = {}) => { const o = (await ram('GET', '/my/orders')).d.find(x => x.id === id); return ram('POST', `/my/orders/${id}/quote`, { lines: o.lines.map(l => ({ id: l.id, qty: l.qty, price: l.price ?? 1000, available: true, ...edit })) }); };
+  const ready = async (id, method) => { await quote(id); const t = (await asha('GET', `/orders/${id}`)).d.total; const r = await asha('POST', `/orders/${id}/approve`, { method, total: t }); await ram('POST', `/my/orders/${id}/pack`); return r; };
+  return { db, clock, login, codes, team, as, anon, ram, gupta, asha, imran, helper, code, place, quote, ready, end: () => srv.close() };
+}
+const run = (name, fn) => test(name, async () => { const c = await setup(); try { await fn(c); } finally { c.end(); } });
+
+run('compare ranks fuller basket first, then cheaper', async ({ asha }) => {
+  const both = (await asha('POST', '/match', { lines: [{ productId: 1, qty: 1 }, { productId: 2, qty: 1 }] })).d;
+  assert.deepEqual(both.map(m => [m.shop.name, m.found, m.total]), [['Ram', 2, 79000], ['Gupta', 1, 26000]]);
+  const single = (await asha('POST', '/match', { lines: [{ productId: 1, qty: 1 }] })).d;
+  assert.equal(single[0].shop.name, 'Gupta');
+});
+
+run('full delivery with cash: edited bill, code, shop confirms', async ({ asha, ram, helper, place, quote }) => {
+  const id = await place({ extras: ['2 lemons'] });
+  await quote(id, { qty: 1, price: 28000 });
+  let o = (await asha('GET', `/orders/${id}`)).d;
+  assert.equal(o.total, 56000); assert.equal(o.lines[0].asked_price, 27000); assert.equal(o.code, undefined);
+  assert.equal((await asha('POST', `/orders/${id}/approve`, { method: 'cash', total: 1 })).s, 409);
+  assert.equal((await asha('POST', `/orders/${id}/approve`, { method: 'cash', total: 56000 })).s, 200);
+  await ram('POST', `/my/orders/${id}/pack`);
+  const { code } = (await asha('GET', `/orders/${id}`)).d;
+  assert.match(code, /^\d{4}$/);
+  const seen = JSON.stringify([(await ram('GET', '/my/orders')).d, (await helper('GET', '/delivery/orders')).d]);
+  assert.ok(!/"code/.test(seen), 'code must never reach shop or helper');
+  await helper('POST', `/delivery/orders/${id}/start`);
+  assert.equal((await helper('POST', `/delivery/orders/${id}/handover`, { code: '0000', method: 'cash' })).s, 400);
+  assert.equal((await helper('POST', `/delivery/orders/${id}/handover`, { code, method: 'cash' })).s, 200);
+  assert.equal((await asha('GET', `/orders/${id}`)).d.payment_state, 'collected');
+  await ram('POST', `/my/orders/${id}/payment`, { received: true });
+  assert.equal((await asha('GET', `/orders/${id}`)).d.payment_state, 'confirmed');
+});
+
+run('khata: approval needed, limit reserved, posted once, flagged and reversed', async ({ asha, ram, place, quote, ready, helper }) => {
+  const a = await place(); assert.equal((await ready(a, 'khata')).s, 400);
+  await asha('POST', '/khata/request', { shopId: 1 });
+  const cid = (await ram('GET', '/my/khata')).d[0].customer_id;
+  assert.equal((await ram('POST', `/my/khata/${cid}/entries`, { kind: 'udhar', amount: 100 })).s, 400);
+  await ram('PUT', `/my/khata/${cid}`, { status: 'approved', limit: 60000 });
+  const b = await place(); assert.equal((await ready(b, 'khata')).s, 200);
+  const c = await place(); assert.equal((await ready(c, 'khata')).s, 400, 'open khata order uses the limit');
+  await helper('POST', `/delivery/orders/${b}/start`);
+  const { code } = (await asha('GET', `/orders/${b}`)).d;
+  const twice = await Promise.all([1, 2].map(() => helper('POST', `/delivery/orders/${b}/handover`, { code, method: 'khata' })));
+  assert.deepEqual(twice.map(r => r.s).sort(), [200, 409]);
+  let k = (await asha('GET', '/khata')).d[0];
+  assert.equal(k.due, 54000); assert.equal(k.left, 6000);
+  assert.equal((await ram('POST', `/my/khata/${cid}/entries`, { kind: 'payment', amount: 54001 })).s, 400);
+  await ram('POST', `/my/khata/${cid}/entries`, { kind: 'payment', amount: 4000 });
+  await asha('POST', `/khata/entries/${k.entries[0].id}/flag`, { note: 'wrong' });
+  assert.equal((await ram('POST', `/my/khata/entries/${k.entries[0].id}/resolve`, { reverse: true })).s, 200);
+  assert.equal((await ram('POST', `/my/khata/entries/${k.entries[0].id}/resolve`, { reverse: true })).s, 400);
+  k = (await asha('GET', '/khata')).d[0];
+  assert.equal(k.due, -4000); assert.equal(k.entries.length, 3);
+});
+
+run('people cannot see or change what is not theirs', async ({ asha, imran, gupta, ram, helper, anon, place }) => {
+  const id = await place();
+  assert.equal((await imran('GET', `/orders/${id}`)).s, 404);
+  assert.equal((await imran('POST', `/orders/${id}/cancel`)).s, 404);
+  assert.equal((await gupta('POST', `/my/orders/${id}/reject`)).s, 404);
+  assert.equal((await asha('GET', '/my/orders')).s, 403);
+  assert.equal((await helper('GET', '/my/orders')).s, 401);
+  assert.equal((await ram('GET', '/delivery/orders')).s, 401);
+  assert.equal((await anon('GET', '/shops')).s, 401);
+  const item = (await ram('GET', '/my/items')).d.items[0].id;
+  assert.equal((await gupta('PATCH', `/my/items/${item}`, { price: 1 })).s, 404);
+});
+
+run('guards: closed shop, own shop, double tap, code lock, new shop code logs helpers out', async ({ asha, ram, helper, place, ready, clock }) => {
+  const body = { key: 'same', shopId: 1, lines: [{ productId: 1, qty: 1 }], fulfilment: 'pickup' };
+  const [x, y] = [await asha('POST', '/orders', body), await asha('POST', '/orders', body)];
+  assert.equal(x.d.id, y.d.id);
+  assert.equal((await ram('POST', '/orders', body)).s, 400);
+  await ram('POST', '/my/open', { open: false });
+  assert.equal((await asha('POST', '/orders', { ...body, key: 'z' })).s, 400);
+  await ram('POST', '/my/open', { open: true });
+  const id = await place(); await ready(id, 'cash'); await helper('POST', `/delivery/orders/${id}/start`);
+  const { code } = (await asha('GET', `/orders/${id}`)).d;
+  for (let i = 0; i < 5; i++) await helper('POST', `/delivery/orders/${id}/handover`, { code: '0000', method: 'cash' });
+  assert.equal((await helper('POST', `/delivery/orders/${id}/handover`, { code, method: 'cash' })).s, 429);
+  clock.t += 601_000;
+  assert.equal((await helper('POST', `/delivery/orders/${id}/failed`, { reason: 'Nobody home' })).s, 200);
+  await ram('POST', '/my/delivery-code');
+  assert.equal((await helper('GET', '/delivery/orders')).s, 401);
+});
+
+run('typed items join the shared product so shops stay comparable', async ({ ram, gupta }) => {
+  await ram('POST', '/my/items', { name: 'Green Peas', size: '1 kg', category: 'staples', price: 9000 });
+  await gupta('POST', '/my/items', { name: 'green  peas', size: '1KG', category: 'staples', price: 8000 });
+  const [a, b] = await Promise.all([ram, gupta].map(async s => (await s('GET', '/my/items')).d.items.find(i => /peas/i.test(i.name_en)).product_id));
+  assert.equal(a, b);
+});
+
+run('login codes are personal and guessing is stopped', async ({ anon, codes, team, clock }) => {
+  assert.equal((await anon('POST', '/login', { phone: '1000000011', code: codes['1000000012'] })).s, 401);
+  assert.equal((await anon('POST', '/login', { phone: '1999999999', code: '' })).s, 401);
+  for (let i = 0; i < 6; i++) await anon('POST', '/login', { phone: '1000000012', code: '000000' });
+  assert.equal((await anon('POST', '/login', { phone: '1000000012', code: codes['1000000012'] })).s, 429);
+  assert.equal((await anon('POST', '/login', { phone: '1000000011', code: codes['1000000011'] })).s, 200, 'others are not locked out');
+  clock.t += 601_000;
+  const fresh = (await team('POST', '/team/codes', { phone: '1000000012' })).d.code;
+  assert.equal((await anon('POST', '/login', { phone: '1000000012', code: codes['1000000012'] })).s, 401, 'old code stops working');
+  assert.equal((await anon('POST', '/login', { phone: '1000000012', code: fresh })).s, 200);
+});
+
+run('new shops stay hidden until the team approves them', async ({ login, asha, team, ram }) => {
+  const owner = await login('1000000005'), form = { name: 'Vikas', locality: 'main-road', landmark: 'Bus stand', opens: '08:00', closes: '20:00', delivers: true };
+  await owner('POST', '/my/shop', form); await owner('POST', '/my/items', { productId: 1, price: 100 });
+  const order = { key: 'v', shopId: 3, lines: [{ productId: 1, qty: 1 }], fulfilment: 'pickup' };
+  const hidden = async () => { assert.ok(!(await asha('GET', '/shops')).d.some(s => s.id === 3)); assert.equal((await asha('GET', '/shops/3')).s, 404); assert.equal((await asha('POST', '/orders', order)).s, 404); assert.ok(!(await asha('GET', '/find?q=atta')).d.some(x => x.shop_id === 3)); assert.ok(!(await asha('POST', '/match', { lines: order.lines })).d.some(m => m.shop.id === 3)); };
+  await hidden();
+  assert.equal((await ram('POST', '/team/shops/3', { status: 'approved' })).s, 401, 'shopkeepers cannot approve');
+  assert.equal((await team('POST', '/team/shops/3', { status: 'approved', name_hi: 'Vikas', landmark_hi: 'पास' })).s, 400, 'Hindi name needed');
+  await team('POST', '/team/shops/3', { status: 'approved', name_hi: 'विकास किराना', landmark_hi: 'बस स्टैंड के पास' });
+  assert.equal((await asha('GET', '/shops/3')).d.shop.name_hi, 'विकास किराना');
+  await owner('PUT', '/my/shop', { ...form, closes: '21:00' }); assert.equal((await asha('GET', '/shops/3')).d.shop.name_hi, 'विकास किराना', 'editing times keeps the Hindi name');
+  await owner('PUT', '/my/shop', { ...form, name: 'विकास किराना', landmark: 'बस स्टैंड के पास' }); const kept = (await asha('GET', '/shops/3')).d.shop; assert.deepEqual([kept.name, kept.name_hi, kept.landmark], ['Vikas', 'विकास किराना', 'Bus stand'], 'saving in Hindi keeps the English name');
+  await team('POST', '/team/shops/3', { status: 'stopped' }); await hidden();
+});
+
+run('current location: optional, private, sorts shops, can be deleted', async ({ asha, ram, team, helper, place, db }) => {
+  assert.equal((await asha('GET', '/shops')).d[0].distance, null);
+  await ram('PUT', '/my/shop/location', { lat: 25.55, lng: 87.57, accuracy: 10 });
+  assert.equal((await asha('PUT', '/me/location', { lat: 200, lng: 1, accuracy: 1 })).s, 400);
+  await asha('PUT', '/me/location', { lat: 25.54123, lng: 87.57, accuracy: 20 });
+  const first = (await asha('GET', '/shops')).d[0]; assert.equal(first.name, 'Ram'); assert.ok(Math.abs(first.distance - 975) < 5);
+  await place();
+  const seen = JSON.stringify([await asha('GET', '/me'), await ram('GET', '/my/orders'), await ram('GET', '/my/khata'), await team('GET', '/team'), await helper('GET', '/delivery/orders')]);
+  assert.ok(!seen.includes('25.54123'), 'exact position must not reach the shop, team or anyone else');
+  await asha('PUT', '/me/location', { lat: 25.54123, lng: 87.57, accuracy: 5000 }); assert.equal((await asha('GET', '/shops')).d[0].distance, null, 'rough position gives no distance');
+  await asha('DELETE', '/me/location'); assert.deepEqual({ ...db.prepare("SELECT lat,lng,located_at FROM users WHERE phone='1000000011'").get() }, { lat: null, lng: null, located_at: null });
+});
+
+run('referral: counted once, only for first login, never for yourself', async ({ asha, anon, team, login }) => {
+  const me = async () => (await asha('GET', '/me')).d.user, ref = (await me()).ref_code;
+  assert.equal((await anon('POST', '/access', { name: 'New', phone: '1000000021', ref })).s, 200);
+  const ask = (await team('GET', '/team')).d.requests[0]; assert.equal(ask.phone, '1000000021');
+  const { code } = (await team('POST', '/team/codes', { phone: ask.phone })).d;
+  assert.equal((await me()).invited, 0, 'not counted before they join');
+  for (let i = 0; i < 2; i++) await anon('POST', '/login', { phone: '1000000021', code });
+  assert.equal((await me()).invited, 1);
+  await login('1000000022', ref.toLowerCase()); assert.equal((await me()).invited, 2);
+  await login('1000000011', ref); await login('1000000012', ref); assert.equal((await me()).invited, 2, 'existing users and yourself do not count');
+});
+
+run('Hindi typing: shop name pair is kept, typed item joins the ready list', async ({ login, db }) => {
+  const o = await login('1000000006'), form = { nameHi: 'सीमा किराना', name: '', locality: 'main-road', landmark: 'डाकघर के पास', opens: '08:00', closes: '20:00', delivers: false };
+  assert.equal((await o('POST', '/my/shop', { ...form, nameHi: '' })).s, 400); await o('POST', '/my/shop', form);
+  const names = () => { const s = db.prepare('SELECT name,name_hi FROM shops WHERE id=3').get(); return [s.name, s.name_hi]; };
+  assert.deepEqual(names(), ['सीमा किराना', 'सीमा किराना']); await o('PUT', '/my/shop', { ...form, name: 'Seema Kirana' }); assert.deepEqual(names(), ['Seema Kirana', 'सीमा किराना']);
+  await o('POST', '/my/items', { name: 'बेसन', nameHi: 'बेसन', size: '500 g', category: 'staples', price: 5000 });
+  assert.equal((await o('GET', '/my/items')).d.items[0].name_en, 'Besan');
+});
+
+run('delivery app is off unless switched on', async () => {
+  const srv = await serve(openDb(':memory:'), {}), post = (p, b) => srv.fetch('/api' + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
+  assert.equal((await post('/delivery/login', { code: '1' })).status, 404);
+  assert.equal((await post('/team/login', { code: undefined })).status, 401, 'no team code means nobody gets in');
+  srv.close();
+});
+
+run('repeated checks are answered from memory, but never go stale or cross between people', async ({ asha, imran, ram, place, quote, anon, db }) => {
+  const id = await place(), state = async w => (await w('GET', `/orders/${id}`));
+  assert.equal((await state(asha)).d.status, 'placed'); assert.equal((await state(asha)).d.status, 'placed');
+  assert.equal((await state(imran)).s, 404, 'another customer still gets nothing'); assert.equal((await state(anon)).s, 401);
+  await quote(id); assert.equal((await state(asha)).d.status, 'quoted', 'a change shows at once');
+  assert.equal((await ram('GET', '/my/orders')).d[0].status, 'quoted');
+  await asha('POST', '/logout'); assert.equal((await state(asha)).s, 401, 'logged out means logged out'); assert.ok(db);
+});
+
+run('backup keeps orders and khata, leaves out codes and exact positions', async ({ asha, imran, ram, place, ready, team, db, clock }) => {
+  await ram('POST', '/my/khata', { phone: '1000000011', name: 'Asha', limit: 100000 }); await ram('POST', '/my/khata/3/udhar', { amount: 5000 });
+  await asha('PUT', '/me/location', { lat: 25.5, lng: 87.5, accuracy: 10 }); await ready(await place(), 'cash');
+  db.prepare('UPDATE users SET referred_by=4 WHERE id=3').run();
+  assert.equal((await asha('GET', '/team/backup')).s, 401, 'only the team can download it'); assert.equal((await imran('GET', '/team/backup')).s, 401);
+  const file = (await team('GET', '/team/backup')).d, raw = JSON.stringify(file);
+  for (const k of ['code_hash', 'code_salt', 'accuracy', 'located_at', 'delivery_code', '"code"', 'token']) assert.ok(!raw.includes(k), `${k} left out`);
+  assert.ok(file.tables.users.every(u => !('lat' in u)));
+  const fresh = openDb(':memory:'); load(fresh, JSON.parse(raw));
+  assert.deepEqual(dump(fresh, clock.t).tables, file.tables); assert.match(fresh.prepare('SELECT code FROM orders').get().code, /^\d{4}$/);
+  assert.throws(() => load(fresh, file), /already has people/); assert.throws(() => load(openDb(':memory:'), {}), /not a Rashan-Wala/);
+});

@@ -1,0 +1,6 @@
+{
+  "name": "rashan-wala-checks", "main": "worker.js", "compatibility_date": "2026-12-01", "compatibility_flags": ["nodejs_compat"], "send_metrics": false,
+  "alias": { "node:test": "./node-test.js", "../server/node-db.js": "./node-db.js", "./serve.js": "./serve.js" },
+  "durable_objects": { "bindings": [{ "name": "STORE", "class_name": "Store" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Store"] }]
+}

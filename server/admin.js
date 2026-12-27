@@ -1,0 +1,43 @@
+import crypto from 'node:crypto';
+import { addUser, giveCode, tx } from './db.js';
+import { dump } from './backup.js';
+import { fillDemo } from './demo-data.js';
+
+// The team page: approve shops, hand out login codes and fill in Hindi names.
+export function adminRoutes(app, { db, q, one, run, now, adminCode, guard, sessionOf, Fail, bad, text, phoneOf }) {
+  const DEV = /[\u0900-\u097F]/, sha = v => crypto.createHash('sha256').update(String(v)).digest();
+  const hindi = (v, what) => { const s = text(v, 100, `Enter the ${what} in Hindi`); bad(!DEV.test(s), `Enter the ${what} in Hindi`); return s; };
+  app.post('/api/team/login', (req, res) => {
+    guard([[`team ${req.ip}`, 10]], () => !!adminCode && crypto.timingSafeEqual(sha(req.body?.code), sha(adminCode)), 'Wrong team code');
+    const token = crypto.randomBytes(24).toString('base64url');
+    run('INSERT INTO sessions(token,is_admin,created_at) VALUES(?,1,?)', token, now());
+    res.json({ token });
+  });
+  const team = (req, _r, next) => { const s = sessionOf(req); if (!s.is_admin || now() - s.created_at > 12 * 3600_000) throw new Fail(401, 'Please log in again'); next(); };
+  app.get('/api/team', team, (_req, res) => res.json({
+    shops: q(`SELECT s.id,s.name,s.name_hi,s.landmark,s.landmark_hi,s.status,s.lat IS NOT NULL has_location,l.name_en locality,u.name owner,u.phone,(SELECT COUNT(*) FROM items i WHERE i.shop_id=s.id) items
+      FROM shops s JOIN users u ON u.id=s.owner_id JOIN localities l ON l.id=s.locality ORDER BY s.status='pending' DESC,s.id DESC`),
+    requests: q(`SELECT a.phone,a.name,a.at,r.name invited_by,EXISTS(SELECT 1 FROM users u WHERE u.phone=a.phone AND u.code_hash IS NOT NULL) has_code FROM access_requests a LEFT JOIN users r ON r.id=a.referred_by ORDER BY a.at`),
+    people: q(`SELECT u.phone,u.name,u.code_hash IS NOT NULL has_code,u.first_login_at,r.name invited_by,(SELECT COUNT(*) FROM users x WHERE x.referred_by=u.id AND x.first_login_at IS NOT NULL) invited FROM users u LEFT JOIN users r ON r.id=u.referred_by ORDER BY u.id DESC`),
+    products: q('SELECT id,name_en,name_hi,size FROM products WHERE starter=0').filter(p => !DEV.test(p.name_hi)),
+  }));
+  app.post('/api/team/shops/:id', team, (req, res) => {
+    const b = req.body || {}, s = one('SELECT * FROM shops WHERE id=?', Number(req.params.id) || 0);
+    bad(!s, 'Shop not found', 404); bad(!['approved', 'stopped'].includes(b.status), 'Choose approve or stop');
+    if (b.status === 'approved') run(`UPDATE shops SET status='approved',name_hi=?,landmark_hi=? WHERE id=?`, hindi(b.name_hi, 'shop name'), hindi(b.landmark_hi, 'landmark'), s.id);
+    else run(`UPDATE shops SET status='stopped' WHERE id=?`, s.id);
+    res.json({});
+  });
+  app.post('/api/team/codes', team, (req, res) => {
+    const phone = phoneOf(req.body?.phone);
+    res.json(tx(db, () => {
+      const ask = one('SELECT * FROM access_requests WHERE phone=?', phone), id = addUser(db, phone, text(req.body?.name || ask?.name || one('SELECT name FROM users WHERE phone=?', phone)?.name, 60, 'Enter a name'), now(), ask?.referred_by);
+      if (ask) { run('UPDATE users SET referred_by=COALESCE(referred_by,?) WHERE id=? AND first_login_at IS NULL AND id<>?', ask.referred_by, id, ask.referred_by); run('DELETE FROM access_requests WHERE phone=?', phone); }
+      return { phone, code: giveCode(db, id) };
+    }));
+  });
+  app.get('/api/team/backup', team, (_req, res) => res.json(dump(db, now())));
+  app.post('/api/team/demo', team, (_req, res) => { bad(one('SELECT 1 x FROM users'), 'There are already people in the app', 409); tx(db, () => fillDemo(db, now())); res.json({}); });
+  app.delete('/api/team/requests/:phone', team, (req, res) => { run('DELETE FROM access_requests WHERE phone=?', req.params.phone); res.json({}); });
+  app.post('/api/team/products/:id', team, (req, res) => { run('UPDATE products SET name_hi=? WHERE id=? AND starter=0', hindi(req.body?.name_hi, 'item name'), Number(req.params.id) || 0); res.json({}); });
+}
