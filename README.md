@@ -42,3 +42,6 @@ The team page has **Download backup**. Load it anywhere with `DB_FILE=new.db npm
 On an ordinary server, use https, set `TEAM_CODE`, and pass `behindProxy: true` to `createApp` if one proxy sits in front.
 
 To add another category, extend `server/catalog.js`. Orders and khata do not depend on it. Localities are in the same file.
+
+## Offline test APK
+`phone/` packs the same screens and server code into one Android app that runs without internet, on sample data kept on that phone. Orders never reach another phone. The dark bar at the top (test APK only) switches between people. `phone/build-apk.sh` says what it needs; never put the signing key in GitHub. Check it with `node test/phone.cjs <folder for pictures>`.
