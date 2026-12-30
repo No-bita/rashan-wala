@@ -28,7 +28,7 @@ export const UNIT_NAMES = () => [['kg', t('kg')], ['g', t('g')], ['L', t('litre'
 export const sizeOf = p => isHi() ? String(p.size || '').replace(/[a-z]+/gi, u => UNITS[u.toLowerCase()] || u) : p.size;
 // "07:00" becomes "7 am" or "सुबह 7".
 export const clock = v => { const [h, m] = v.split(':').map(Number), n = `${h % 12 || 12}${m ? `:${String(m).padStart(2, '0')}` : ''}`; return isHi() ? `${h < 4 ? 'रात' : h < 12 ? 'सुबह' : h < 16 ? 'दोपहर' : h < 20 ? 'शाम' : 'रात'} ${n}` : `${n} ${h < 12 ? 'am' : 'pm'}`; };
-export const far = m => { const near = Math.max(100, Math.round(m / 100) * 100); return near < 1000 ? t('About {n} metres away', { n: near }) : t('About {n} km away', { n: (m / 1000).toFixed(1) }); };
+export const far = m => { const near = Math.max(100, Math.round(m / 100) * 100); return near < 1000 ? t('About {n} metres away', { n: near }) : t('About {n} km away', { n: m < 10_000 ? (m / 1000).toFixed(1) : Math.round(m / 1000).toLocaleString('en-IN') }); };
 export const rs = paise => (paise < 0 ? '−' : '') + '₹' + (Math.abs(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 });
 export const toPaise = s => /^\d+(\.\d{1,2})?$/.test(String(s).trim()) ? Math.round(Number(s) * 100) : NaN;
 export const day = ms => new Date(ms).toLocaleDateString(isHi() ? 'hi-IN' : 'en-IN', { day: 'numeric', month: isHi() ? 'long' : 'short' });
@@ -182,7 +182,12 @@ export function Handover({ order, submit, close }) {
 export const Options = ({ label, name, options, ...p }) => <label className="field"><span>{label}</span><select name={name} {...p}>{options.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select></label>;
 export const HALF_HOURS = Array.from({ length: 48 }, (_, i) => `${String(i >> 1).padStart(2, '0')}:${i % 2 ? '30' : '00'}`);
 // One reading of the phone's position, only after a tap. Needs https (or localhost).
-export const locate = () => new Promise((ok, no) => {
-  if (!navigator.geolocation) return no(new Error('Your location could not be found'));
-  navigator.geolocation.getCurrentPosition(p => ok({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy }), e => no(new Error(e.code === 1 ? 'Location is not allowed on this phone. You can carry on without it' : 'Your location could not be found')), { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
-});
+// Asks for an exact position first. Indoors that often fails, so a quicker, rougher one is tried next. Off by more than 1 km is no use to anyone.
+const position = o => new Promise((ok, no) => navigator.geolocation.getCurrentPosition(p => ok({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy }), no, o));
+export async function locate() {
+  const lost = new Error('Your location could not be found'); if (!navigator.geolocation) throw lost;
+  const p = await position({ enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }).catch(e => e.code === 1 ? Promise.reject(e) : position({ enableHighAccuracy: false, timeout: 8000, maximumAge: 120_000 }))
+    .catch(e => { throw e.code === 1 ? new Error('Location is not allowed on this phone. You can carry on without it') : lost; });
+  if (p.accuracy > 1000) throw lost;
+  return p;
+}

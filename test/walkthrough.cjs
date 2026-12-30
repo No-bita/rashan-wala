@@ -40,7 +40,7 @@ const seed = async () => {
     // --- start and place ---
     const c = await open('/', 'customer', true); await c.getByText('गुप्ता किराना स्टोर').waitFor(); await shot(c, '01-opens-on-shops'); // no questions first
     await c.getByRole('button', { name: /अपना इलाक़ा चुनें/ }).click(); await shot(c, '05-place');
-    await tap(c, 'मेरी अभी की जगह लें'); await c.getByRole('heading', { name: 'जगह सेव हो गई' }).waitFor(); await c.getByText('स्टेशन रोड, कटिहार').click(); await tap(c, 'आगे बढ़ें');
+    await tap(c, 'मेरी अभी की जगह लें'); await c.getByRole('button', { name: /आपकी अभी की जगह/ }).click(); await c.getByRole('heading', { name: 'जगह सेव हो गई' }).waitFor(); await c.locator('label.row', { hasText: 'स्टेशन रोड, कटिहार' }).click(); await tap(c, 'आगे बढ़ें');
     await c.getByText('आपके पास की दुकानें').waitFor(); await c.getByText('श्री राम जनरल स्टोर').waitFor(); await shot(c, '06-home');
     assert.match(await c.locator('.card.shop').first().innerText(), /श्री राम[^]*दूर/, 'nearest shop first, before sign-up'); assert.ok(!(await c.content()).includes('Vikas'), 'unapproved shop hidden');
     await c.getByRole('searchbox').fill('सरसों'); await c.getByText('फॉर्च्यून सरसों तेल').first().waitFor(); await shot(c, '07-search'); await c.getByRole('searchbox').fill('');

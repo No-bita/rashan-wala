@@ -46,4 +46,6 @@ To add another category, extend `server/catalog.js`. Orders and khata do not dep
 ## Offline test APK
 `phone/` packs the same screens and server code into one Android app that runs without internet, on sample data kept on that phone. Orders never reach another phone. The dark bar at the top (test APK only) switches between people. `phone/build-apk.sh` says what it needs; never put the signing key in GitHub. `node test/order.cjs <folder for pictures>` follows one item from the shop's shelf to a completed order.
 
+`node test/location.cjs <folder for pictures>` checks giving, refusing and failing to get the phone's location.
+
 Check the APK with `node test/phone.cjs <folder for pictures>`.

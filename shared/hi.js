@@ -267,6 +267,7 @@ export default {
   'Shop location is not saved': 'दुकान की जगह सेव नहीं है',
   'Shop details': 'दुकान की जानकारी',
   'Please wait…': 'थोड़ा रुकें…',
+  'Your current location': 'आपकी अभी की जगह',
   'Try again': 'फिर कोशिश करें',
   'Log out?': 'लॉग आउट करें?', 'Yes, log out': 'हाँ, लॉग आउट करें', 'The items in your basket will be removed.': 'आपकी टोकरी का सामान हट जाएगा।',
   'Stop this khata?': 'यह खाता रोकें?', 'Yes, stop it': 'हाँ, रोकें', 'What is due stays. New udhar cannot be added.': 'बाकी रकम बनी रहेगी। नया उधार नहीं जुड़ेगा।',

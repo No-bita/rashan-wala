@@ -36,28 +36,28 @@ function Place() {
   const me = useContext(Me), guest = !token.use(), [pick, set] = useState(me.user.locality), saved = me.user.located_at;
   return <><Top back="/" title={t('Where are you now?')} /><main className="main has-foot">
     <div className="card mint"><div className="row"><i className="ic"><LocateFixed /></i><div className="grow"><h3>{saved ? t('Location saved') : t('See the nearest shops first')}</h3><small>{saved ? when(saved) : t('This is optional.')}</small></div></div>
-      <Btn kind={saved ? 'line' : 'main'} onClick={async () => { const p = await locate(); if (guest) return spot.set(s => ({ ...s, ...p, located_at: Date.now() })); await api('PUT', '/me/location', p); await me.reload(); }}>{saved ? t('Update my location') : t('Use my current location')}</Btn>
+      <Btn kind={saved ? 'line' : 'main'} onClick={async () => { const p = await locate(); if (guest) spot.set(s => ({ ...s, ...p, located_at: Date.now() })); else { await api('PUT', '/me/location', p); await me.reload(); } toast(t('Location saved')); go('/'); }}>{saved ? t('Update my location') : t('Use my current location')}</Btn>
       <small>{t('Shopkeepers cannot see your exact location. When our delivery app starts, only your delivery person will.')}</small>
       {saved && <Btn kind="stop" onClick={async () => { if (guest) spot.set(({ locality }) => ({ locality })); else { await api('DELETE', '/me/location'); await me.reload(); } toast(t('Location deleted')); }}>{t('Delete my location')}</Btn>}</div>
     <h2>{t('Choose your locality')}</h2>
     <Localities pick={pick} set={set} />
-  </main><div className="foot"><Btn disabled={!pick} onClick={async () => { if (guest) spot.set(s => ({ ...s, locality: pick })); else { await api('PATCH', '/me', { locality: pick }); await me.reload(); } go('/'); }}>{t('Continue')}</Btn></div></>;
+  </main><div className="foot"><Btn disabled={!pick && !saved} onClick={async () => { if (!pick) return go('/'); if (guest) spot.set(s => ({ ...s, locality: pick })); else { await api('PATCH', '/me', { locality: pick }); await me.reload(); } go('/'); }}>{t('Continue')}</Btn></div></>;
 }
 
 function Home() {
   const me = useContext(Me), b = basket.use(), shops = useLive('/shops', 60000, true), [q, setQ] = useState(''), [found, setFound] = useState(null), s = q.trim();
   useEffect(() => { shops.reload(); }, [me.user.located_at, me.user.locality]);
   useEffect(() => { setFound(null); if (!s) return; let on = true; const i = setTimeout(() => api('GET', `/find?q=${encodeURIComponent(s.slice(0, 60))}`).then(d => on && setFound(d), e => on && setFound({ error: e.message })), 500); return () => { on = false; clearTimeout(i); }; }, [s]);
-  const guest = !token.use(), home = me.localities.find(l => l.id === me.user.locality), list = shops.data || [];
+  const guest = !token.use(), home = me.localities.find(l => l.id === me.user.locality), at = me.user.located_at, list = shops.data || [];
   const all = guest ? nearest(list.map(x => ({ ...x, same: x.locality === home?.name_en })), me.user) : list, match = all.filter(x => `${x.name} ${x.name_hi} ${x.locality} ${x.locality_hi}`.toLowerCase().includes(s.toLowerCase()));
   // Nothing found: the way on is to open a shop, so the shops stay in reach under the message.
   const none = s && found?.length === 0 && !match.length, shown = none ? all : match;
-  return <><header className="top home"><button className="row" onClick={() => go('/place')}><i className="sq"><MapPin /></i><div className="grow"><small>{t('Rashan-Wala')}</small><h3>{home ? nameOf(home) : t('Choose your locality')}</h3></div>{home ? <span className="link">{t('Change')}</span> : <ChevronRight />}</button><SearchBox q={q} set={setQ} label={t('Search shop or item')} /></header>
+  return <><header className="top home"><button className="row" onClick={() => go('/place')}><i className="sq"><MapPin /></i><div className="grow"><small>{t('Rashan-Wala')}</small><h3>{home ? nameOf(home) : at ? t('Your current location') : t('Choose your locality')}</h3></div>{home || at ? <span className="link">{t('Change')}</span> : <ChevronRight />}</button><SearchBox q={q} set={setQ} label={t('Search shop or item')} /></header>
     <main className={`main ${count(b) ? 'has-dock' : ''}`}><State live={shops}>
       {s && found?.length > 0 && <><h2>{t('Items')}</h2><div className="rows">{found.map(p => <button className="row" key={`${p.shop_id}-${p.id}`} onClick={() => go(`/shop/${p.shop_id}/${encodeURIComponent(nameOf(p))}`)}><Pack p={p} /><div className="grow"><h3>{nameOf(p)}</h3><small>{sizeOf(p)} · {shopName({ name: p.name, name_hi: p.shop_hi })}</small></div><span className="amt">{rs(p.price)}</span></button>)}</div></>}
       {s && !found && <p className="quiet late" role="status">{t('Searching…')}</p>}{found?.error && <p className="offline">{t(found.error)}</p>}
       {none && <p className="quiet">{t('Nothing found. Open a shop and type what you need in the basket.')}</p>}
-      {(!s || shown.length > 0) && <h2>{s && !none || !home && !me.user.located_at ? t('Shops') : t('Shops near you')}</h2>}
+      {(!s || shown.length > 0) && <h2>{s && !none || !home && !at || shown[0]?.distance > 50_000 ? t('Shops') : t('Shops near you')}</h2>}
       {!s && !shown.length && <Note Icon={Store} text={t('No shops here yet.')} />}
       {shown.map(x => <button className="card shop" key={x.id} onClick={() => go(`/shop/${x.id}`)}><i className={`ic lg ${x.is_open ? '' : 'off'}`}><Store size={30} /></i><div className="grow"><h3>{shopName(x)}</h3><p className="where">{placeName(x)}</p><small>{x.distance !== null && `${far(x.distance)} · `}{x.delivers ? t('Delivers home') : t('Pick up only')}</small><div className="tg"><OpenTag s={x} /><span className="tag white"><ShieldCheck size={15} />{t('Verified')}</span></div></div><ChevronRight /></button>)}
       {!s && !me.shop && <Btn kind="text" onClick={() => role.set('shop')}><Store size={20} />{t('Do you have a shop?')}</Btn>}
