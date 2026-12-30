@@ -54,7 +54,7 @@ const away = path => { history.replaceState(null, '', path); location.reload(); 
 const clean = () => { for (const k of ['rw.token', 'rw.role', 'rw.basket', 'rw.home', 'rw.spot', 'rw.invite', 'rw.team', 'rw.test']) localStorage.removeItem(k); };
 const be = async ([name, , phone, role]) => {
   const { token } = await (role === 'shop' ? post('/login', { phone, code: SHOP }) : post('/join', { name, phone }));
-  clean(); put('rw.started', true); put('rw.token', token); put('rw.role', role); put('rw.test', name); away('/');
+  clean(); put('rw.token', token); put('rw.role', role); put('rw.test', name); away('/');
 };
 const el = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
 const inTeam = location.pathname.startsWith('/team');
@@ -65,11 +65,11 @@ document.head.append(el('style', { textContent: `
 const box = el('dialog', { className: 'tbox' }), row = (title, sub, go) => el('button', { type: 'button', onclick: async e => { const b = e.currentTarget; if (b.dataset.busy) return; b.dataset.busy = 1; try { await go(); } catch (err) { alert(err.message); } finally { delete b.dataset.busy; } } }, title, el('small', { textContent: sub }));
 box.append(el('h2', { textContent: 'Test as' }), el('p', {}, el('small', { textContent: 'This bar is only in the test app. Everything stays on this phone.' })),
   ...PEOPLE.map(p => row(p[0], p[1], () => be(p))),
-  row('New person', `Starts from the first screen. Shopkeeper code: ${SHOP}`, () => { clean(); localStorage.removeItem('rw.started'); away('/'); }),
+  row('New person', `Opens on the shops, not signed up. Shopkeeper code: ${SHOP}`, () => { clean(); away('/'); }),
   row('Team page', 'Approve shops', async () => { put('rw.team', (await post('/team/login', { code: TEAM })).token); away('/team/'); }),
   row('Start again', 'Deletes everything and brings back the sample data', async () => {
     if (!confirm('Delete everything in this test app and bring back the sample data?')) return;
-    const { db } = await ready; db.transaction(() => { clearAll(db); fillDemo(db, Date.now()); }); await save(db.copy()); clean(); localStorage.removeItem('rw.started'); away('/');
+    const { db } = await ready; db.transaction(() => { clearAll(db); fillDemo(db, Date.now()); }); await save(db.copy()); clean(); away('/');
   }),
   row('Close', '', () => box.close()));
 const name = inTeam ? 'Team page' : read('rw.test') || 'New person';

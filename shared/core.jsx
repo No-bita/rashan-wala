@@ -1,7 +1,7 @@
 import '@fontsource/roboto/400.css'; import '@fontsource/roboto/700.css'; import '@fontsource/noto-sans-devanagari/400.css'; import '@fontsource/noto-sans-devanagari/700.css';
 import './style.css';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Carrot, Cookie, CupSoda, Droplet, Leaf, Milk, Minus, Package, Plus, SprayCan, Wheat, X } from 'lucide-react';
+import { BellRing, Carrot, CircleCheck, Cookie, CupSoda, Droplet, Leaf, Milk, Minus, Package, Plus, SprayCan, TriangleAlert, Wheat, WifiOff, X } from 'lucide-react';
 import { drawing } from './art.js';
 import hi from './hi.js';
 
@@ -15,7 +15,8 @@ export function store(key, initial) {
     use() { return useSyncExternalStore(f => (subs.add(f), () => subs.delete(f)), () => v); },
   };
 }
-export const lang = store('rw.lang', 'hi');
+// The team page is always in English, whatever this phone's app language is.
+export const lang = location.pathname.startsWith('/team') ? store('rw.team-lang', 'en') : store('rw.lang', 'hi');
 export const t = (s, vars = {}) => (lang.get() === 'hi' && hi[s] || s).replace(/\{(\w+)\}/g, (_, k) => vars[k]).replace(/\b1 items\b/, '1 item');
 const isHi = () => lang.get() === 'hi';
 export const nameOf = p => isHi() ? p.name_hi : p.name_en;
@@ -40,7 +41,7 @@ export function client(tokenStore) {
   const api = async (method, path, body) => {
     let r;
     try { r = await fetch('/api' + path, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${tokenStore.get() || ''}` }, body: body && JSON.stringify(body) }); }
-    catch { throw Object.assign(new Error('No internet. Trying again…'), { offline: true }); }
+    catch { throw Object.assign(new Error('No internet'), { offline: true }); }
     const d = await r.json().catch(() => ({}));
     if (!r.ok) { if (r.status === 401 && tokenStore.get()) tokenStore.set(null); throw new Error(d.error || 'Something went wrong. Try again'); }
     return d;
@@ -87,10 +88,10 @@ export function Toaster() {
   push = set;
   // A popover sits above open sheets, so errors inside a sheet are never hidden behind it.
   useEffect(() => { const el = ref.current; if (el.matches(':popover-open')) el.hidePopover(); if (m) el.showPopover(); }, [m]);
-  useEffect(() => { if (!m) return; const i = setTimeout(() => set(null), 3500); return () => clearTimeout(i); }, [m]);
+  useEffect(() => { if (!m) return; const i = setTimeout(() => set(null), m.kind === 'bad' ? 5000 : 3500); return () => clearTimeout(i); }, [m]);
   // An old message does not follow the person to the next screen.
   useEffect(() => { const f = () => set(x => x && Date.now() - x.at > 400 ? null : x); addEventListener('hashchange', f); return () => removeEventListener('hashchange', f); }, []);
-  return <div ref={ref} popover="manual" className="toasts" role="status">{m && <div key={m.id} className={`toast ${m.kind}`}>{m.msg}</div>}</div>;
+  return <div ref={ref} popover="manual" className="toasts" role="status">{m && <div key={m.id} className={`toast ${m.kind}`}>{m.kind === 'bad' ? <TriangleAlert /> : m.kind === 'alert' ? <BellRing /> : <CircleCheck />}{m.msg}</div>}</div>;
 }
 let audio;
 // Phones only allow sound after a tap, so the first tap anywhere unlocks it.
@@ -113,23 +114,37 @@ export function useAlert(keys, msg) {
   }, [keys?.join()]);
 }
 
+// ---- motion: short, and only where it shows what just changed ----
+export const pop = (el, from = 1.15, delay = 0) => { if (!matchMedia('(prefers-reduced-motion:reduce)').matches) el?.animate?.([{ transform: `scale(${from})` }, { transform: 'none' }], { duration: 220, delay, fill: 'backwards', easing: 'cubic-bezier(.23,1,.32,1)' }); };
+// Plays when the value changes, not when the screen opens or its data is read again.
+export function usePop(v) { const ref = useRef(), was = useRef(v); useEffect(() => { if (was.current !== v) { was.current = v; pop(ref.current); } }, [v]); return ref; }
+
 // ---- controls ----
-export function Btn({ onClick, kind = 'main', children, disabled, ...p }) {
-  const [busy, set] = useState(false);
-  const go = async e => { set(true); try { await onClick?.(e); } catch (x) { toast(t(x.message), 'bad'); } finally { set(false); } };
-  return <button type="button" className={`btn ${kind}`} disabled={disabled || busy} onClick={go} {...p}>{children}</button>;
+// 1 = working, 2 = slow enough that the button should say so.
+function useBusy() {
+  const [busy, set] = useState(0);
+  useEffect(() => { if (busy !== 1) return; const i = setTimeout(() => set(2), 500); return () => clearTimeout(i); }, [busy]);
+  return [busy, async f => { if (busy) return; set(1); try { await f(); } catch (x) { toast(t(x.message), 'bad'); } finally { set(0); } }];
 }
-export function Form({ onSubmit, children, label }) {
-  const [busy, set] = useState(false);
-  return <form onSubmit={async e => { e.preventDefault(); if (busy) return; set(true); try { await onSubmit(Object.fromEntries(new FormData(e.target)), e.target); } catch (x) { toast(t(x.message), 'bad'); } finally { set(false); } }}>
-    {children}<button className="btn main" disabled={busy}>{label}</button></form>;
+export function Btn({ onClick, kind = 'main', children, disabled, ...p }) {
+  const [busy, run] = useBusy();
+  return <button type="button" className={`btn ${kind}`} disabled={disabled || !!busy} aria-busy={!!busy} onClick={e => run(() => onClick?.(e))} {...p}>{busy === 2 && kind !== 'small' ? t('Please wait…') : children}</button>;
+}
+export function Form({ onSubmit, children, label, kind = 'main' }) {
+  const [busy, run] = useBusy();
+  return <form onSubmit={e => { e.preventDefault(); const el = e.target; run(() => onSubmit(Object.fromEntries(new FormData(el)), el)); }}>
+    {children}<button className={`btn ${kind}`} disabled={!!busy} aria-busy={!!busy}>{busy === 2 ? t('Please wait…') : label}</button></form>;
 }
 export const Field = ({ label, hint, ...p }) => <label className="field"><span>{label}</span><input autoComplete="off" {...p} />{hint && <small>{hint}</small>}</label>;
 export const Money = ({ label, ...p }) => <label className="field"><span>{label}</span><div className="money"><b aria-hidden="true">₹</b><input inputMode="decimal" autoComplete="off" {...p} /></div></label>;
 export const Stepper = ({ qty, set, min = 0 }) => <div className="stepper">
   <button type="button" aria-label={t('Less')} disabled={qty <= min} onClick={() => set(qty - 1)}><Minus size={18} /></button><b>{qty}</b>
   <button type="button" aria-label={t('More')} disabled={qty >= 99} onClick={() => set(qty + 1)}><Plus size={18} /></button></div>;
-export const Switch = ({ on, set, label }) => <label className="switch"><span>{label}</span><input type="checkbox" role="switch" checked={!!on} onChange={e => set(e.target.checked)} /><i /></label>;
+// Moves under the finger at once, and goes back by itself if saving fails. `label` is given the position shown.
+export function Switch({ on, set, label, name, tall }) {
+  const [next, setNext] = useState(null), v = next ?? !!on, box = <><input type="checkbox" role="switch" aria-label={name} checked={v} disabled={next !== null} onChange={async e => { const to = e.target.checked; setNext(to); try { await set(to); } catch (x) { toast(t(x.message), 'bad'); } finally { setNext(null); } }} /><i /></>;
+  return tall ? <label className="switch tall">{box}<small>{label(v)}</small></label> : <label className="switch"><span>{typeof label === 'function' ? label(v) : label}</span>{box}</label>;
+}
 export const Pick = ({ value, set, options, name }) => <div className="pick" role="radiogroup" aria-label={name}>
   {options.filter(Boolean).map(o => <label key={o.id} className={o.off ? 'off' : ''}><input type="radio" name={name} checked={value === o.id} disabled={!!o.off} onChange={() => set(o.id)} /><span><b>{o.label}</b>{o.off && <small>{o.off}</small>}</span></label>)}</div>;
 export function Sheet({ title, close, children }) {
@@ -142,7 +157,16 @@ export const LangPick = () => { const l = lang.use(); return <div className="lan
 document.documentElement.lang = lang.get();
 const SYMBOL = { staples: Wheat, oil: Droplet, masala: Leaf, dairy: Milk, snacks: Cookie, drinks: CupSoda, home: SprayCan, veg: Carrot };
 export const Pack = ({ p }) => { const d = drawing(p), Icon = SYMBOL[p.category_id] || Package; return d ? <span className="pack" aria-hidden="true" dangerouslySetInnerHTML={{ __html: d }} /> : <span className={`pack c-${p.category_id || 'none'}`} aria-hidden="true"><Icon size={28} /></span>; };
-export const State = ({ live, children, empty }) => live.data === null ? <p className="quiet">{live.error ? t(live.error) : t('Loading…')}</p> : <>{live.error && <p className="offline">{t(live.error)}</p>}{empty || children}</>;
+// A red button that asks once more before doing something hard to undo.
+export function Sure({ label, title, yes, note, go }) {
+  const [ask, set] = useState(false);
+  return <><Btn kind="stop" onClick={() => set(true)}>{label}</Btn>{ask && <Sheet title={title} close={() => set(false)}>{note && <p>{note}</p>}<Btn kind="bad" onClick={async () => { await go(); set(false); }}>{yes}</Btn><Btn kind="line" onClick={() => set(false)}>{t('Not now')}</Btn></Sheet>}</>;
+}
+// An empty or broken screen: a picture, one sentence and, inside, the thing to do next.
+export const Note = ({ Icon, text, children }) => <div className="note"><i className="big off"><Icon size={38} /></i><p>{text}</p>{children}</div>;
+export const State = ({ live, children, empty }) => { const Icon = /^No internet/.test(live.error) ? WifiOff : TriangleAlert;
+  if (live.data !== null) return <>{live.error && <p className="offline"><Icon size={22} /><span className="grow">{t(live.error)}</span><Btn kind="small" onClick={live.reload}>{t('Try again')}</Btn></p>}{empty || children}</>;
+  return live.error ? <Note Icon={Icon} text={t(live.error)}><Btn kind="line" onClick={live.reload}>{t('Try again')}</Btn></Note> : <div className="wait" role="status"><p>{t('Loading…')}</p><i /><i /><i /></div>; };
 
 export function Handover({ order, submit, close }) {
   const [method, set] = useState(order.method === 'khata' && !order.khata_ok ? null : order.method);

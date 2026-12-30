@@ -24,7 +24,7 @@ const asked = [], srv = http.createServer((q, r) => { let p = new URL(q.url, 'ht
   await p.reload(); await p.getByText('सामान मिल गया').first().waitFor();
   await as('Vikas', 'आपकी दुकान जुड़ गई'); await as('Team page', 'Vikas Kirana'); await shot('8-team');
   await p.getByLabel('Shop name in Hindi').fill('विकास किराना'); await p.getByLabel('Landmark in Hindi').fill('बस स्टैंड के पास'); await tap('Approve shop'); await p.getByLabel('Shop name in Hindi').waitFor({ state: 'detached' });
-  await as('New person', 'राशन-वाला'); await tap('आगे बढ़ें'); await tap('आगे बढ़ें'); await p.getByRole('button', { name: /राशन ख़रीदें/ }).click(); await p.getByText('बाज़ार चौक, कटिहार').click(); await tap('आगे बढ़ें'); await p.getByText('विकास किराना').first().waitFor(); await shot('9-new');
+  await as('New person', 'राशन-वाला'); await p.getByText('विकास किराना').first().waitFor(); await shot('9-new');
   await as('Start again', 'राशन-वाला'); await as('Team page', 'Waiting');
   assert.deepEqual(errs, []); assert.ok(!asked.some(x => x.startsWith('/api')), 'nothing may leave the phone'); console.log('Offline app passed'); await b.close(); srv.close();
 })().catch(async e => { console.error(e.message.slice(0, 700)); process.exit(1); });

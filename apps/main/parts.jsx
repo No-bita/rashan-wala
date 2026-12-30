@@ -11,7 +11,7 @@ export const finder = (q, cat) => p => (!cat || p.category_id === cat) && q.toLo
 export const Top = ({ title, sub, back, right }) => <header className="top">{back && <button className="icon" aria-label={t('Back')} onClick={() => typeof back === 'string' ? go(back) : back()}><ArrowLeft /></button>}<div><h1>{title}</h1>{sub && <small>{sub}</small>}</div>{right}</header>;
 
 export const Lines = ({ o, pictures: Pic }) => <div className="rows">{o.lines.map(l => { const priceNew = !!l.available && !!l.asked_price && l.price !== l.asked_price, qtyNew = !!l.available && l.qty !== l.asked_qty; return <div className="row" key={l.id}>{Pic && <Pic p={{ ...l, category_id: null }} />}
-  <div className="grow"><h3 className={l.available ? '' : 'strike'}>{nameOf(l)}</h3><small>{[sizeOf(l), l.available && `${l.qty}${l.price ? ` × ${rs(l.price)}` : ''}`].filter(Boolean).join(' · ')}</small>
+  <div className="grow"><h3 className={l.available ? '' : 'strike'}>{nameOf(l)}</h3><small>{[sizeOf(l), l.available && (l.price ? `${l.qty} × ${rs(l.price)}` : `${t('Quantity')} ${l.qty}`)].filter(Boolean).join(' · ')}</small>
     {!l.available && <b className="was">{t('Not available')}</b>}{priceNew && <b className="was">{t('Was {x}', { x: rs(l.asked_price) })}</b>}{qtyNew && <b className="was">{t('You asked for {n}', { n: l.asked_qty })}</b>}</div>
   {l.available ? <span className="amt">{l.price ? rs(l.price * l.qty) : <small>{t('Price from shop')}</small>}</span> : null}</div>; })}
   {o.total && <div className="row"><h3 className="grow">{t('Total')}</h3><span className="amt total">{rs(o.total)}</span></div>}</div>;

@@ -6,7 +6,7 @@ export default {
   'This is a test. Use made-up names and amounts only.': 'यह एक टेस्ट है। केवल काल्पनिक नाम और रकम डालें।',
   'What is your name?': 'आपका नाम क्या है?', 'Your name': 'आपका नाम', 'Continue': 'आगे बढ़ें',
   'How will you use this?': 'आप इसका इस्तेमाल कैसे करेंगे?', 'I want to buy': 'मुझे ख़रीदना है', 'I run a shop': 'मेरी दुकान है',
-  'You can switch at any time.': 'आप कभी भी बदल सकते हैं।', 'Account': 'खाता', 'Close': 'बंद करें', 'Switch to shopkeeper': 'दुकानदार मोड में जाएँ', 'Switch to customer': 'ग्राहक मोड में जाएँ',
+  'Account': 'खाता', 'Close': 'बंद करें', 'Switch to shopkeeper': 'दुकानदार मोड में जाएँ', 'Switch to customer': 'ग्राहक मोड में जाएँ',
   // tabs
   'Shops': 'दुकानें', 'List': 'सूची', 'Orders': 'ऑर्डर', 'Khata': 'खाता', 'Items': 'सामान', 'My shop': 'मेरी दुकान', 'Main menu': 'मुख्य मेनू',
   // customer browse
@@ -50,12 +50,11 @@ export default {
   // delivery app
   'Delivery': 'डिलीवरी', 'Shop code': 'दुकान का कोड', 'Ask the shopkeeper for the 6-digit code.': 'दुकानदार से 6 अंकों का कोड लें।', 'Start work': 'काम शुरू करें', 'No deliveries right now. New ones ring here while this page is open.': 'अभी कोई डिलीवरी नहीं है। यह पेज खुला रहने पर नई डिलीवरी की घंटी बजेगी।', 'Out now': 'अभी रास्ते में', 'Ready at the shop': 'दुकान पर तैयार', 'Done today': 'आज पूरी हुई', 'New delivery': 'नई डिलीवरी', 'Start delivery': 'डिलीवरी शुरू करें', 'Arrived, hand over': 'पहुँच गए, सामान सौंपें', 'Collect {p}': '{p} लेने हैं', 'Put on khata, collect nothing': 'खाते में जाएगा, कुछ नहीं लेना', "Couldn't deliver": 'डिलीवरी नहीं हो पाई', 'Nobody home': 'घर पर कोई नहीं', 'Wrong address': 'पता गलत है', 'Customer refused': 'ग्राहक ने लेने से मना किया', 'Order goes back to the shop.': 'ऑर्डर दुकान पर वापस जाएगा।', 'Customer note': 'ग्राहक का संदेश',
   // errors
-  'No internet. Trying again…': 'इंटरनेट नहीं है। फिर कोशिश हो रही है…', 'Loading…': 'लोड हो रहा है…',
+  'No internet': 'इंटरनेट नहीं है', 'Loading…': 'लोड हो रहा है…',
   'That text is too long': 'यह बहुत लंबा है', 'Enter a 10-digit phone number': '10 अंकों का फ़ोन नंबर डालें', 'Enter a valid amount': 'सही रकम डालें', 'Too many tries. Wait 10 minutes': 'बहुत बार कोशिश हुई। 10 मिनट रुकें', 'Please log in again': 'कृपया फिर से लॉग इन करें', 'Set up your shop first': 'पहले अपनी दुकान जोड़ें', 'Wrong test code': 'टेस्ट कोड गलत है', 'Wrong shop code': 'दुकान का कोड गलत है', 'Enter your name': 'अपना नाम डालें', 'Shop not found': 'दुकान नहीं मिली', 'Your list is empty': 'आपकी सूची खाली है', 'Item not found': 'सामान नहीं मिला', 'Enter a valid quantity': 'सही मात्रा डालें', 'This order has already moved on. Refresh and try again': 'यह ऑर्डर आगे बढ़ चुका है। दोबारा देखें', 'Order not found': 'ऑर्डर नहीं मिला', 'This shop is closed right now': 'यह दुकान अभी बंद है', 'You cannot order from your own shop': 'आप अपनी ही दुकान से ऑर्डर नहीं कर सकते', 'Choose pickup or delivery': 'पिकअप या डिलीवरी चुनें', 'This shop does not deliver': 'यह दुकान डिलीवरी नहीं करती', 'Enter your delivery address': 'डिलीवरी का पता डालें', 'Choose how you will pay': 'भुगतान का तरीका चुनें', 'The bill has changed. Check it again': 'बिल बदल गया है। फिर से जाँचें', 'This bill is more than your khata limit': 'यह बिल आपके खाते की सीमा से ज़्यादा है', 'Choose how they paid': 'भुगतान का तरीका चुनें', 'Wrong code. Ask the customer to check it': 'कोड गलत है। ग्राहक से फिर पूछें', 'Khata is not allowed for this bill': 'इस बिल के लिए खाता मान्य नहीं है', 'You cannot open a khata at your own shop': 'आप अपनी ही दुकान पर खाता नहीं खोल सकते', 'Entry not found': 'एंट्री नहीं मिली', 'This entry is already corrected': 'यह एंट्री पहले ही सुधारी जा चुकी है', 'Say what is wrong': 'बताएँ क्या गलत है', 'Enter your shop name': 'दुकान का नाम डालें', 'Enter your locality': 'इलाक़ा डालें', 'Enter your shop address': 'दुकान का पता डालें', 'You already have a shop': 'आपकी दुकान पहले से है', 'Enter the item name': 'सामान का नाम डालें', 'Enter the size, like 1 kg': 'माप डालें, जैसे 1 किलो', 'Choose a category': 'श्रेणी चुनें', 'This item is already in your shop': 'यह सामान पहले से आपकी दुकान में है', 'Check every item first': 'पहले हर सामान जाँचें', 'Nothing is available. Decline the order instead': 'कुछ भी उपलब्ध नहीं है। ऑर्डर मना करें', 'This order is for pickup': 'यह ऑर्डर पिकअप के लिए है', 'This payment is already settled': 'यह भुगतान पहले ही तय हो चुका है', 'Enter the customer name': 'ग्राहक का नाम डालें', 'This customer already has a khata': 'इस ग्राहक का खाता पहले से है', 'Khata not found': 'खाता नहीं मिला', 'This khata is stopped': 'यह खाता बंद है', 'This goes over the khata limit': 'यह खाते की सीमा से ज़्यादा है', 'This is more than the amount due': 'यह बाकी रकम से ज़्यादा है', 'Choose a reason': 'कारण चुनें', 'Not found': 'नहीं मिला', 'Something went wrong. Try again': 'कुछ गड़बड़ हुई। फिर कोशिश करें',
   // customer screens, location and referral
   'Rashan-Wala': 'राशन-वाला',
-  'Rashan from the shops you already know': 'आपकी जानी-पहचानी दुकानों से राशन',
-  'Choose your language': 'अपनी भाषा चुनें',
+ 
   'Enter your phone number': 'अपना फ़ोन नंबर डालें',
   'Shopkeeper login': 'दुकानदार लॉग इन',
   'Log in as a shopkeeper first': 'पहले दुकानदार के रूप में लॉग इन करें',
@@ -68,11 +67,8 @@ export default {
   'Our team will give you a code. Then log in with your phone number.': 'हमारी टीम आपको कोड देगी। फिर अपने फ़ोन नंबर से लॉग इन करें।',
   'Phone number or code is wrong': 'फ़ोन नंबर या कोड गलत है',
   'Profile': 'प्रोफ़ाइल',
-  'What do you want to do?': 'आप क्या करना चाहते हैं?',
-  'Buy rashan': 'राशन ख़रीदें',
-  'Order from shops near you': 'आस-पास की दुकानों से मँगाएँ',
-  'Add my shop': 'अपनी दुकान जोड़ें',
-  'Handle your items, orders and khata': 'सामान, ऑर्डर और खाता संभालें',
+ 
+  'Do you have a shop?': 'क्या आपकी दुकान है?', 'Not chosen yet': 'अभी नहीं चुना',
   'Add your shop': 'अपनी दुकान जोड़ें',
   'Add shop': 'दुकान जोड़ें',
   'Home': 'होम',
@@ -270,5 +266,11 @@ export default {
   'Waiting for our team to approve': 'हमारी टीम की मंज़ूरी बाकी है',
   'Shop location is not saved': 'दुकान की जगह सेव नहीं है',
   'Shop details': 'दुकान की जानकारी',
+  'Please wait…': 'थोड़ा रुकें…',
+  'Try again': 'फिर कोशिश करें',
+  'Log out?': 'लॉग आउट करें?', 'Yes, log out': 'हाँ, लॉग आउट करें', 'The items in your basket will be removed.': 'आपकी टोकरी का सामान हट जाएगा।',
+  'Stop this khata?': 'यह खाता रोकें?', 'Yes, stop it': 'हाँ, रोकें', 'What is due stays. New udhar cannot be added.': 'बाकी रकम बनी रहेगी। नया उधार नहीं जुड़ेगा।',
+  'Searching…': 'खोज रहे हैं…',
+  'The items in the old basket will be removed.': 'पुरानी टोकरी का सामान हट जाएगा।',
   'This is how customers see your shop.': 'ग्राहकों को आपकी दुकान ऐसी दिखती है।',
 };

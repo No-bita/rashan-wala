@@ -44,4 +44,6 @@ On an ordinary server, use https, set `TEAM_CODE`, and pass `behindProxy: true` 
 To add another category, extend `server/catalog.js`. Orders and khata do not depend on it. Localities are in the same file.
 
 ## Offline test APK
-`phone/` packs the same screens and server code into one Android app that runs without internet, on sample data kept on that phone. Orders never reach another phone. The dark bar at the top (test APK only) switches between people. `phone/build-apk.sh` says what it needs; never put the signing key in GitHub. Check it with `node test/phone.cjs <folder for pictures>`.
+`phone/` packs the same screens and server code into one Android app that runs without internet, on sample data kept on that phone. Orders never reach another phone. The dark bar at the top (test APK only) switches between people. `phone/build-apk.sh` says what it needs; never put the signing key in GitHub. `node test/order.cjs <folder for pictures>` follows one item from the shop's shelf to a completed order.
+
+Check the APK with `node test/phone.cjs <folder for pictures>`.
