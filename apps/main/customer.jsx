@@ -17,7 +17,7 @@ export function Customer() {
   // Every 8 seconds only while an order is on its way. Otherwise nothing changes except by the customer's own taps.
   const orders = useLive(guest ? null : '/orders', waiting ? 8000 : 600_000, !waiting), busy = !!orders.data?.some(o => !OVER.includes(o.status));
   useEffect(() => setWaiting(busy), [busy]);
-  useAlert(orders.data?.filter(o => o.status === 'quoted').map(o => o.id), t('Check the final bill'));
+  useAlert(orders.data?.filter(o => o.status === 'quoted').map(o => `${o.id}-${o.updated_at}`), t('Check the final bill'));
   const [, page, id, extra] = route.split('/');
   const active = orders.data?.filter(o => !OVER.includes(o.status)).length;
   const tab = { khata: '/khata', orders: '/orders', order: '/orders', me: '/me' }[page] || '/';
@@ -156,7 +156,7 @@ function Order({ id, reloadAll }) {
     {o.fulfilment === 'pickup' && !OVER.includes(o.status) && <a className="btn line" href={mapsLink(o.shop.lat !== null ? `${o.shop.lat},${o.shop.lng}` : `${o.shop.name}, ${o.shop.landmark}, ${o.shop.locality}`)} target="_blank" rel="noreferrer"><MapPin size={20} />{t('Directions')}</a>}
     {['placed', 'approved'].includes(o.status) && stop}
     {sure && <Sheet title={t('Cancel this order?')} close={() => setSure(false)}><Btn kind="bad" onClick={async () => { setSure(false); await post('cancel'); }}>{t('Yes, cancel it')}</Btn><Btn kind="line" onClick={() => setSure(false)}>{t('Keep order')}</Btn></Sheet>}
-  </>}</State></main>{quoted && <div className="foot above"><Btn onClick={async () => { if (!method) { pay.current.scrollIntoView(); return pop(pay.current, 0.97); } await post('approve', { method, total: o.total }); toast(t('Bill approved')); }}>{method ? t('Approve bill of {p}', { p: rs(o.total) }) : t('Choose how you will pay')}</Btn>{stop}</div>}</>;
+  </>}</State></main>{quoted && <div className="foot above"><Btn onClick={async () => { if (!method) { pay.current.scrollIntoView(); return pop(pay.current, 0.97); } await post('approve', { method, total: o.total, sent: o.updated_at }); toast(t('Bill approved')); }}>{method ? t('Approve bill of {p}', { p: rs(o.total) }) : t('Choose how you will pay')}</Btn>{stop}</div>}</>;
 }
 
 function Khata() {

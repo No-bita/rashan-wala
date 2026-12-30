@@ -18,7 +18,7 @@ export const Me = createContext(null);
 const hash = () => location.hash.slice(1) || '/';
 export const useRoute = () => useSyncExternalStore(f => (addEventListener('hashchange', f), () => removeEventListener('hashchange', f)), hash);
 export const go = p => { location.hash = p; scrollTo(0, 0); };
-const newKey = () => crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
+export const newKey = () => crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
 // Every edit gets a new key, so sending the same basket twice on a bad network makes one order.
 export const editBasket = f => basket.set(b => { const n = { ...f(b), key: newKey() }; return Object.keys(n.lines).length || n.extras.length ? n : EMPTY; });
 export const clearBasket = () => basket.set(EMPTY);

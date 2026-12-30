@@ -109,7 +109,8 @@ export function useAlert(keys, msg) {
   const seen = useRef(null);
   useEffect(() => {
     if (!keys) return;
-    if (seen.current && keys.some(k => !seen.current.has(k))) { ring(); toast(msg, 'alert'); }
+    const fresh = seen.current && keys.find(k => !seen.current.has(k));
+    if (fresh) { ring(); toast(typeof msg === 'function' ? msg(fresh) : msg, 'alert'); }
     seen.current = new Set([...(seen.current || []), ...keys]);
   }, [keys?.join()]);
 }
@@ -136,7 +137,9 @@ export function Form({ onSubmit, children, label, kind = 'main' }) {
     {children}<button className={`btn ${kind}`} disabled={!!busy} aria-busy={!!busy}>{busy === 2 ? t('Please wait…') : label}</button></form>;
 }
 export const Field = ({ label, hint, ...p }) => <label className="field"><span>{label}</span><input autoComplete="off" {...p} />{hint && <small>{hint}</small>}</label>;
-export const Money = ({ label, ...p }) => <label className="field"><span>{label}</span><div className="money"><b aria-hidden="true">₹</b><input inputMode="decimal" autoComplete="off" {...p} /></div></label>;
+// Tapping an amount selects all of it, so typing replaces the old one instead of joining it (28 then 30 is 30, not 2830). A second tap places the cursor.
+export const replaces = { onFocus: e => { e.target.fresh = true; e.target.select(); }, onClick: e => { if (e.target.fresh) e.target.select(); e.target.fresh = false; }, onInput: e => { e.target.fresh = false; } };
+export const Money = ({ label, ...p }) => <label className="field"><span>{label}</span><div className="money"><b aria-hidden="true">₹</b><input inputMode="decimal" autoComplete="off" {...replaces} {...p} /></div></label>;
 export const Stepper = ({ qty, set, min = 0 }) => <div className="stepper">
   <button type="button" aria-label={t('Less')} disabled={qty <= min} onClick={() => set(qty - 1)}><Minus size={18} /></button><b>{qty}</b>
   <button type="button" aria-label={t('More')} disabled={qty >= 99} onClick={() => set(qty + 1)}><Plus size={18} /></button></div>;

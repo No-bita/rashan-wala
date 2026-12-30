@@ -81,6 +81,26 @@ run('khata: approval needed, limit reserved, posted once, flagged and reversed',
   assert.equal(k.due, -4000); assert.equal(k.entries.length, 3);
 });
 
+run('a sent bill can be corrected until the customer approves it', async ({ asha, ram, clock, place, quote }) => {
+  const id = await place(); await quote(id, { price: 28000 }); const seen = (await asha('GET', `/orders/${id}`)).d;
+  clock.t += 1000; assert.equal((await quote(id, { price: 28000, qty: 2 })).s, 200);
+  assert.equal((await asha('POST', `/orders/${id}/approve`, { method: 'cash', total: seen.total, sent: seen.updated_at })).s, 409, 'same total, but not the bill they saw');
+  await quote(id, { price: 25000 }); const o = (await asha('GET', `/orders/${id}`)).d; assert.equal(o.total, 50000);
+  assert.equal((await asha('POST', `/orders/${id}/approve`, { method: 'cash', total: o.total, sent: o.updated_at })).s, 200);
+  assert.equal((await quote(id, { price: 1000 })).s, 409, 'fixed once approved'); assert.equal((await asha('GET', `/orders/${id}`)).d.total, 50000);
+});
+
+run('khata: a repeated save counts once, and an entry can be corrected to the right amount', async ({ asha, ram }) => {
+  await ram('POST', '/my/khata', { phone: '9000000077', name: 'Geeta', limit: 50000 }); const mine = async () => (await ram('GET', '/my/khata')).d.find(k => k.name === 'Geeta'), cid = (await mine()).customer_id;
+  const add = (kind, amount, key) => ram('POST', `/my/khata/${cid}/entries`, { kind, amount, key }), fix = (id, amount) => ram('POST', `/my/khata/entries/${id}/resolve`, { reverse: true, amount });
+  assert.equal((await add('udhar', 40000, 'a')).s, 200); assert.equal((await add('udhar', 40000, 'a')).s, 200, 'repeat is fine, even near the limit'); assert.equal((await mine()).due, 40000);
+  assert.equal((await add('udhar', 5000, 'a')).s, 409); assert.equal((await add('payment', 10000, 'b')).s, 200); await add('payment', 10000, 'b'); assert.equal((await mine()).due, 30000);
+  let [pay, udhar] = (await mine()).entries;
+  assert.equal((await fix(udhar.id, 40000)).s, 400); assert.equal((await fix(udhar.id, 60001)).s, 400, 'over the limit'); assert.equal((await fix(udhar.id, 0)).s, 400); assert.equal((await mine()).due, 30000, 'nothing half done');
+  assert.equal((await fix(udhar.id, 25000)).s, 200); assert.equal((await mine()).due, 15000); assert.equal((await fix(udhar.id, 20000)).s, 400, 'only once');
+  assert.equal((await fix(pay.id, 25001)).s, 400); assert.equal((await fix(pay.id, 25000)).s, 200); assert.equal((await mine()).due, 0); assert.equal((await mine()).entries.length, 6);
+});
+
 run('people cannot see or change what is not theirs', async ({ asha, imran, gupta, ram, helper, anon, place }) => {
   const id = await place();
   assert.equal((await imran('GET', `/orders/${id}`)).s, 404);

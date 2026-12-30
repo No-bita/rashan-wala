@@ -242,7 +242,8 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
     const o = mine(req), { method } = req.body || {};
     bad(!METHODS.includes(method), 'Choose how you will pay');
     // The bill the customer saw must be the bill they approve.
-    bad(o.status === 'quoted' && req.body.total !== o.total, 'The bill has changed. Check it again', 409);
+    // The shop may correct a sent bill, even to the same total, so the time it was sent is compared too.
+    bad(o.status === 'quoted' && (req.body.total !== o.total || (req.body.sent !== undefined && req.body.sent !== o.updated_at)), 'The bill has changed. Check it again', 409);
     bad(o.status === 'quoted' && method === 'khata' && !canKhata(o), 'This bill is more than your khata limit');
     tx(db, () => move(o, ['quoted'], 'approved', 'customer', { method }));
     res.json({});
@@ -361,7 +362,7 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
     bad(total > MAX_MONEY, 'Enter a valid amount');
     tx(db, () => {
       for (const [id, qty, price] of next) qty === null ? run('UPDATE order_lines SET available=0 WHERE id=?', id) : run('UPDATE order_lines SET qty=?,price=?,available=1 WHERE id=?', qty, price, id);
-      move(o, ['placed'], 'quoted', 'shop', { total });
+      move(o, ['placed', 'quoted'], 'quoted', 'shop', { total });
     });
   });
   act('reject', (o, b) => tx(db, () => move(o, ['placed'], 'rejected', 'shop', { reason: text(b.reason, 200) })));
@@ -400,17 +401,28 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
   app.post('/api/my/khata/:cid/entries', owner, (req, res) => {
     const { cid, k } = account(req), b = req.body || {}, amount = money(b.amount), note = text(b.note, 100);
     bad(!['udhar', 'payment'].includes(b.kind), 'Entry not found');
+    // Saving again after a lost reply must not add the entry twice.
+    const key = b.key == null ? null : text(b.key, 60), again = key && one('SELECT kind,amount FROM khata_entries WHERE shop_id=? AND customer_id=? AND client_key=?', req.shop.id, cid, key);
+    if (again) { bad(again.kind !== b.kind || again.amount !== amount, 'The first entry was already saved. Check the khata', 409); return res.json({}); }
     if (b.kind === 'udhar') { bad(k.status !== 'approved', 'This khata is stopped'); bad(amount > k.left, 'This goes over the khata limit'); }
     else bad(amount > k.due, 'This is more than the amount due');
-    run('INSERT INTO khata_entries(shop_id,customer_id,kind,amount,note,at) VALUES(?,?,?,?,?,?)', req.shop.id, cid, b.kind, amount, note, now());
+    run('INSERT INTO khata_entries(shop_id,customer_id,kind,amount,note,client_key,at) VALUES(?,?,?,?,?,?,?)', req.shop.id, cid, b.kind, amount, note, key || null, now());
     res.json({});
   });
-  // Entries are never edited or deleted. A mistake gets an opposite entry, so both sides keep the full history.
+  // Entries are never edited or deleted. A mistake gets an opposite entry, and a new one if the right amount is given, so both sides keep the full history.
   app.post('/api/my/khata/entries/:id/resolve', owner, (req, res) => {
     const e = one('SELECT * FROM khata_entries WHERE id=? AND shop_id=?', Number(req.params.id) || 0, req.shop.id);
     bad(!e, 'Entry not found', 404); bad(e.kind === 'reversal' || one('SELECT 1 x FROM khata_entries WHERE reverses=?', e.id), 'This entry is already corrected');
+    const right = req.body?.reverse && req.body.amount != null ? money(req.body.amount) : null;
+    if (right !== null) {
+      const k = khataFor(e.shop_id, e.customer_id), more = right - e.amount;
+      bad(more === 0, 'This is the same amount');
+      bad(e.kind === 'udhar' && more > 0 && more > k.left, 'This goes over the khata limit');
+      bad(e.kind === 'payment' && more > 0 && more > k.due, 'This is more than the amount due');
+    }
     tx(db, () => {
       if (req.body?.reverse) run(`INSERT INTO khata_entries(shop_id,customer_id,kind,amount,order_id,reverses,at) VALUES(?,?,'reversal',?,?,?,?)`, e.shop_id, e.customer_id, e.kind === 'udhar' ? e.amount : -e.amount, e.order_id, e.id, now());
+      if (right !== null) run('INSERT INTO khata_entries(shop_id,customer_id,kind,amount,order_id,note,at) VALUES(?,?,?,?,?,?,?)', e.shop_id, e.customer_id, e.kind, right, e.order_id, e.note, now());
       run('UPDATE khata_entries SET flag=? WHERE id=?', e.flag ? (req.body?.reverse ? 'fixed' : 'kept') : '', e.id);
     });
     res.json({});

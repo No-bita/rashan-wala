@@ -48,4 +48,6 @@ To add another category, extend `server/catalog.js`. Orders and khata do not dep
 
 `node test/location.cjs <folder for pictures>` checks giving, refusing and failing to get the phone's location.
 
+`node test/shopkeeper.cjs <folder for pictures>` checks the mistakes that would cost a shopkeeper money.
+
 Check the APK with `node test/phone.cjs <folder for pictures>`.

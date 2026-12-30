@@ -46,7 +46,7 @@ export default {
   // items
   'You have {n} items': 'आपके पास {n} सामान हैं', 'Search your items': 'अपने सामान में खोजें', 'Add items': 'सामान जोड़ें', 'In stock': 'है', 'Add your first items from the ready list. You only fill in the price.': 'तैयार सूची से पहला सामान जोड़ें। आपको सिर्फ़ दाम भरना है।', 'Price': 'दाम', 'Item added': 'सामान जुड़ गया', 'Not in the list? Add it yourself': 'सूची में नहीं है? ख़ुद जोड़ें', 'Item name': 'सामान का नाम', 'Name in Hindi (optional)': 'हिंदी में नाम (ज़रूरी नहीं)', 'Size, like 1 kg': 'माप, जैसे 1 किलो', 'Category': 'किस तरह का सामान?', 'Add item': 'सामान जोड़ें', 'Remove item': 'सामान हटाएँ', 'Search the ready list': 'तैयार सूची में खोजें', 'Change price': 'दाम बदलें',
   // shop khata
-  'Total to collect': 'कुल वसूली बाकी', 'Add customer': 'ग्राहक जोड़ें', 'Customer name': 'ग्राहक का नाम', 'Khata limit': 'खाते की सीमा', 'Open khata': 'खाता खोलें', 'Wants a khata': 'खाता खोलना चाहते हैं', 'Approve': 'मंज़ूर करें', 'No khata customers yet.': 'अभी खाते वाला कोई ग्राहक नहीं है।', 'Add udhar': 'उधार जोड़ें', 'Record payment': 'भुगतान लिखें', 'Amount': 'रकम', 'Note (optional)': 'नोट (ज़रूरी नहीं)', 'Save limit': 'सीमा सेव करें', 'Stop khata': 'खाता रोकें', 'Restart khata': 'खाता फिर शुरू करें', 'Customer says: {x}': 'ग्राहक का कहना है: {x}', 'Correct it': 'सुधारें', 'Entry is right': 'एंट्री सही है', 'Undo entry': 'एंट्री वापस लें', 'Undo this entry?': 'यह एंट्री वापस लें?', 'Both entries stay visible to you and the customer.': 'दोनों एंट्री आपको और ग्राहक को दिखती रहेंगी।', 'Entry reported': 'शिकायत वाली एंट्री', 'Due': 'बाकी', 'Advance': 'जमा',
+  'Total to collect': 'कुल वसूली बाकी', 'Add customer': 'ग्राहक जोड़ें', 'Customer name': 'ग्राहक का नाम', 'Khata limit': 'खाते की सीमा', 'Open khata': 'खाता खोलें', 'Wants a khata': 'खाता खोलना चाहते हैं', 'Approve': 'मंज़ूर करें', 'No khata customers yet.': 'अभी खाते वाला कोई ग्राहक नहीं है।', 'Add udhar': 'उधार जोड़ें', 'Record payment': 'भुगतान लिखें', 'Amount': 'रकम', 'Note (optional)': 'नोट (ज़रूरी नहीं)', 'Save limit': 'सीमा सेव करें', 'Stop khata': 'खाता रोकें', 'Restart khata': 'खाता फिर शुरू करें', 'Customer says: {x}': 'ग्राहक का कहना है: {x}', 'Correct it': 'सुधारें', 'Entry is right': 'एंट्री सही है', 'Entry reported': 'शिकायत वाली एंट्री', 'Due': 'बाकी', 'Advance': 'जमा',
   // delivery app
   'Delivery': 'डिलीवरी', 'Shop code': 'दुकान का कोड', 'Ask the shopkeeper for the 6-digit code.': 'दुकानदार से 6 अंकों का कोड लें।', 'Start work': 'काम शुरू करें', 'No deliveries right now. New ones ring here while this page is open.': 'अभी कोई डिलीवरी नहीं है। यह पेज खुला रहने पर नई डिलीवरी की घंटी बजेगी।', 'Out now': 'अभी रास्ते में', 'Ready at the shop': 'दुकान पर तैयार', 'Done today': 'आज पूरी हुई', 'New delivery': 'नई डिलीवरी', 'Start delivery': 'डिलीवरी शुरू करें', 'Arrived, hand over': 'पहुँच गए, सामान सौंपें', 'Collect {p}': '{p} लेने हैं', 'Put on khata, collect nothing': 'खाते में जाएगा, कुछ नहीं लेना', "Couldn't deliver": 'डिलीवरी नहीं हो पाई', 'Nobody home': 'घर पर कोई नहीं', 'Wrong address': 'पता गलत है', 'Customer refused': 'ग्राहक ने लेने से मना किया', 'Order goes back to the shop.': 'ऑर्डर दुकान पर वापस जाएगा।', 'Customer note': 'ग्राहक का संदेश',
   // errors
@@ -258,7 +258,7 @@ export default {
   'Not now': 'अभी नहीं',
   'Got payment': 'पैसे मिले',
   'Change limit or stop khata': 'सीमा बदलें या खाता रोकें',
-  'Keep entry': 'एंट्री रहने दें',
+  
   'Edit': 'बदलें',
   'See as customer': 'ग्राहक की तरह देखें',
   'Shop check': 'दुकान की जाँच',
@@ -268,6 +268,10 @@ export default {
   'Shop details': 'दुकान की जानकारी',
   'Please wait…': 'थोड़ा रुकें…',
   'Your current location': 'आपकी अभी की जगह',
+  'Order {n}: bill approved. Pack it now': 'ऑर्डर {n}: बिल मंज़ूर हुआ। अब पैक करें', 'Order {n}: the customer cancelled': 'ऑर्डर {n}: ग्राहक ने रद्द कर दिया',
+  'The customer cancelled this order. Do not give the items.': 'ग्राहक ने यह ऑर्डर रद्द कर दिया है। सामान न दें।', 'Orders to pack: {n}': 'पैक करने हैं: {n}', 'Change bill': 'बिल बदलें',
+  'The first entry was already saved. Check the khata': 'पहली एंट्री सेव हो चुकी है। खाता देखें', 'This is the same amount': 'रकम वही है जो पहले थी',
+  'Correct this entry': 'एंट्री सुधारें', 'What is the right amount?': 'सही रकम कितनी है?', 'Save the right amount': 'सही रकम सेव करें', 'You and the customer will both see the old and the new entry.': 'पुरानी और नई, दोनों एंट्री आपको और ग्राहक को दिखेंगी।', 'This entry should not be here. Remove it': 'यह एंट्री गलत है, इसे हटाएँ',
   'Try again': 'फिर कोशिश करें',
   'Log out?': 'लॉग आउट करें?', 'Yes, log out': 'हाँ, लॉग आउट करें', 'The items in your basket will be removed.': 'आपकी टोकरी का सामान हट जाएगा।',
   'Stop this khata?': 'यह खाता रोकें?', 'Yes, stop it': 'हाँ, रोकें', 'What is due stays. New udhar cannot be added.': 'बाकी रकम बनी रहेगी। नया उधार नहीं जुड़ेगा।',
