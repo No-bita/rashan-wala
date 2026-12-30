@@ -1,3 +1,4 @@
+import { minutesLeft } from '../shared/hours.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addUser, giveCode } from '../server/db.js';
@@ -6,7 +7,7 @@ import { dump, load } from '../server/backup.js';
 import { serve } from './serve.js';
 
 async function setup() {
-  const db = openDb(':memory:'), clock = { t: Date.now() };
+  const db = openDb(':memory:'), clock = { t: Math.floor(Date.now() / 864e5) * 864e5 + 6.5 * 36e5 }; // noon in India, shops are open
   const srv = await serve(db, { adminCode: 'team-code-9', deliveryApp: true, now: () => clock.t });
   const as = token => async (method, path, body) => {
     const r = await srv.fetch('/api' + path, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: body && JSON.stringify(body) });
@@ -99,6 +100,25 @@ run('khata: a repeated save counts once, and an entry can be corrected to the ri
   assert.equal((await fix(udhar.id, 40000)).s, 400); assert.equal((await fix(udhar.id, 60001)).s, 400, 'over the limit'); assert.equal((await fix(udhar.id, 0)).s, 400); assert.equal((await mine()).due, 30000, 'nothing half done');
   assert.equal((await fix(udhar.id, 25000)).s, 200); assert.equal((await mine()).due, 15000); assert.equal((await fix(udhar.id, 20000)).s, 400, 'only once');
   assert.equal((await fix(pay.id, 25001)).s, 400); assert.equal((await fix(pay.id, 25000)).s, 200); assert.equal((await mine()).due, 0); assert.equal((await mine()).entries.length, 6);
+});
+
+run('shops take orders only inside their hours, by India time', async ({ asha, ram, clock, place, quote }) => {
+  const noon = clock.t, at = (h, m = 0) => { clock.t = noon + (h - 12) * 36e5 + m * 6e4; }, open = async () => (await asha('GET', '/shops')).d.find(s => s.name === 'Ram').is_open;
+  const order = key => asha('POST', '/orders', { key, shopId: 1, lines: [{ productId: 1, qty: 1 }], fulfilment: 'pickup' }), hours = (opens, closes) => ram('PUT', '/my/shop', { name: 'Ram', locality: 'main-road', landmark: 'A', opens, closes, delivers: true });
+  at(7, 59); assert.equal(await open(), 0); assert.equal((await order('early')).s, 400); at(8); assert.equal(await open(), 1);
+  at(19, 59); assert.equal(await open(), 1); const id = await place(); at(20); assert.equal(await open(), 0, 'a kept answer is not used past closing'); assert.equal((await order('late')).s, 400);
+  assert.equal((await quote(id)).s, 200, 'orders already in can be finished');
+  await hours('18:00', '02:00'); at(23); assert.equal(await open(), 1); at(25, 30); assert.equal(await open(), 1); at(26); assert.equal(await open(), 0); at(12); assert.equal(await open(), 0);
+  await hours('00:00', '00:00'); at(3); assert.equal(await open(), 1); await ram('POST', '/my/open', { open: false }); assert.equal(await open(), 0, 'the switch still closes it');
+  for (const [o, c, h, m, left] of [['08:00', '20:00', 19, 30, 30], ['08:00', '20:00', 19, 29, 31], ['08:00', '20:00', 20, 0, 0], ['08:00', '20:00', 7, 59, 0], ['18:00', '02:00', 25, 45, 15], ['09:00', '00:00', 23, 40, 20], ['00:00', '00:00', 5, 0, Infinity]]) { at(h, m); assert.equal(minutesLeft(o, c, clock.t), left, `${o}-${c} ${h}:${m}`); }
+});
+
+run('wrong codes say how many tries are left, and the shop can finish without the code', async ({ asha, ram, helper, place, ready }) => {
+  const id = await place(); await ready(id, 'cash'); const { code } = (await asha('GET', `/orders/${id}`)).d, bad = code === '0000' ? '1111' : '0000', give = b => ram('POST', `/my/orders/${id}/handover`, { method: 'cash', ...b });
+  for (const left of [4, 3, 2, 1]) assert.match((await give({ code: bad })).d.error, new RegExp(`left: ${left}`)); assert.match((await give({ code: bad })).d.error, /5 times/); assert.equal((await give({ code })).s, 429);
+  assert.equal((await helper('POST', `/delivery/orders/${id}/handover`, { method: 'cash', noCode: true })).s, 429, 'only the shop itself');
+  assert.equal((await give({ noCode: true })).s, 200); const o = (await asha('GET', `/orders/${id}`)).d; assert.deepEqual([o.status, o.no_code, o.payment_state], ['done', 1, 'confirmed']); assert.equal((await ram('GET', '/my/orders')).d.find(x => x.id === id).no_code, 1);
+  const b = await place(); await ready(b, 'cash'); const c = (await asha('GET', `/orders/${b}`)).d.code; await ram('POST', `/my/orders/${b}/handover`, { method: 'cash', code: c }); assert.equal((await asha('GET', `/orders/${b}`)).d.no_code, 0);
 });
 
 run('people cannot see or change what is not theirs', async ({ asha, imran, gupta, ram, helper, anon, place }) => {

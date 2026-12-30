@@ -9,6 +9,7 @@ const KATIHAR = { latitude: 25.5393, longitude: 87.5713, accuracy: 30 };
 const call = async (method, url, token, body) => { const r = await fetch(`${base}/api${url}`, { method, headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) }, body: body && JSON.stringify(body) }); assert.ok(r.ok, url); return r.json(); };
 (async () => {
   for (let i = 0; i < 50; i++) { try { if ((await fetch(base + '/api/me')).ok) break; } catch { /* starting */ } await new Promise(r => setTimeout(r, 100)); }
+  await require('./all-day.cjs')(base, { 1000000001: 'cholesamosa', 1000000002: 'cholesamosa', 1000000003: 'cholesamosa' });
   const b = await chromium.launch(), errs = [];
   const phone = async ({ at, fake, token }) => { const p = await (await b.newContext({ viewport: { width: 360, height: 740 }, deviceScaleFactor: 2, permissions: at ? ['geolocation'] : [], geolocation: at })).newPage(); p.setDefaultTimeout(12000); p.on('pageerror', e => errs.push(e.message));
     if (fake) await p.addInitScript(`navigator.geolocation.getCurrentPosition = ${fake}`); if (token) await p.addInitScript(t => { localStorage['rw.token'] = JSON.stringify(t); }, token); await p.goto(base); return p; };

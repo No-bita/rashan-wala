@@ -19,7 +19,7 @@ const seed = async () => {
   for (const n of ['1', '2', '3', '4', '11', '12']) { const phone = '10000000' + n.padStart(2, '0'); codes[phone] = (await post('/team/codes', { phone }, token)).code; }
 };
 (async () => {
-  await seed();
+  await seed(); await require('./all-day.cjs')(base, Object.fromEntries(['1000000001', '1000000002', '1000000003'].map(p => [p, codes[p]])));
   const b = await chromium.launch(), errors = [], pages = {}; let step = '';
   const open = async (url, name, geo) => {
     const c = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, ...(geo && { permissions: ['geolocation'], geolocation: { latitude: 25.5452, longitude: 87.5668, accuracy: 15 } }) }), p = pages[name] = await c.newPage(); p.setDefaultTimeout(12000);

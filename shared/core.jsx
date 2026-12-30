@@ -183,6 +183,7 @@ export function Handover({ order, submit, close }) {
 }
 
 export const Options = ({ label, name, options, ...p }) => <label className="field"><span>{label}</span><select name={name} {...p}>{options.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select></label>;
+export const hoursOf = s => s.opens === s.closes ? t('Open all day') : `${clock(s.opens)} – ${clock(s.closes)}`;
 export const HALF_HOURS = Array.from({ length: 48 }, (_, i) => `${String(i >> 1).padStart(2, '0')}:${i % 2 ? '30' : '00'}`);
 // One reading of the phone's position, only after a tap. Needs https (or localhost).
 // Asks for an exact position first. Indoors that often fails, so a quicker, rougher one is tried next. Off by more than 1 km is no use to anyone.

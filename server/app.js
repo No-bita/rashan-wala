@@ -1,3 +1,4 @@
+import { indiaTime } from '../shared/hours.js';
 import express from 'express';
 import crypto from 'node:crypto';
 import path from 'node:path';
@@ -18,12 +19,12 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
   const app = express();
   if (behindProxy) app.set('trust proxy', 1);
   app.use(express.json({ limit: '100kb' }));
-  // Phones ask the same questions every few seconds. The last answer is kept, per login, until anything changes.
+  // Phones ask the same questions every few seconds. The last answer is kept, per login, until anything changes or a half hour begins (shops open and close then).
   const kept = new Map();
   app.use('/api', (req, res, next) => {
     const send = res.json.bind(res);
     if (req.method !== 'GET') { res.json = body => { kept.clear(); return send(body); }; return next(); }
-    const key = `${req.get('authorization')} ${req.originalUrl}`, old = kept.get(key);
+    const key = `${Math.floor(now() / 1_800_000)} ${req.get('authorization')} ${req.originalUrl}`, old = kept.get(key);
     if (req.path.startsWith('/team')) return next();
     if (old) return res.type('json').send(old);
     res.json = body => { if (res.statusCode === 200) { if (kept.size >= 300) kept.clear(); kept.set(key, JSON.stringify(body)); } return send(body); };
@@ -142,17 +143,19 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
   const entriesFor = (shop, cust) => q('SELECT id,kind,amount,order_id,note,flag,flag_note,reverses,at,EXISTS(SELECT 1 FROM khata_entries r WHERE r.reverses=e.id) reversed FROM khata_entries e WHERE shop_id=? AND customer_id=? ORDER BY id DESC', shop, cust);
 
   // ---- customer: browse and compare ----
-  const SHOP = `s.id,s.name,s.name_hi,s.landmark,s.landmark_hi,s.opens,s.closes,s.is_open,s.delivers,s.lat,s.lng,u.phone,l.name_en locality,l.name_hi locality_hi`;
+  // Open means switched on and inside the shop's hours, by India time.
+  const OPEN = () => { const at = `'${indiaTime(now())}'`; return `(s.is_open AND (s.opens=s.closes OR CASE WHEN s.opens<s.closes THEN ${at}>=s.opens AND ${at}<s.closes ELSE ${at}>=s.opens OR ${at}<s.closes END))`; };
+  const SHOP = () => `s.id,s.name,s.name_hi,s.landmark,s.landmark_hi,s.opens,s.closes,${OPEN()} is_open,s.delivers,s.lat,s.lng,u.phone,l.name_en locality,l.name_hi locality_hi`;
   const FROM = 'FROM shops s JOIN users u ON u.id=s.owner_id JOIN localities l ON l.id=s.locality';
   app.get('/api/shops', visitor, (req, res) => {
     const me = one('SELECT lat,lng,accuracy,locality FROM users WHERE id=?', req.uid);
-    const list = q(`SELECT ${SHOP},s.locality=? same ${FROM} WHERE s.status='approved' ORDER BY s.name`, me?.locality ?? '');
+    const list = q(`SELECT ${SHOP()},s.locality=? same ${FROM} WHERE s.status='approved' ORDER BY s.name`, me?.locality ?? '');
     if (!req.uid) for (const x of list) x.phone = null;
     res.json(nearest(list, me));
   });
-  const openShop = id => { const s = one(`SELECT * FROM shops WHERE id=? AND status='approved'`, Number(id) || 0); bad(!s, 'Shop not found', 404); return s; };
+  const openShop = id => { const s = one(`SELECT s.*,${OPEN()} open_now FROM shops s WHERE s.id=? AND s.status='approved'`, Number(id) || 0); bad(!s, 'Shop not found', 404); return s; };
   app.get('/api/shops/:id', visitor, (req, res) => {
-    const shop = one(`SELECT ${SHOP} ${FROM} WHERE s.id=?`, openShop(req.params.id).id);
+    const shop = one(`SELECT ${SHOP()} ${FROM} WHERE s.id=?`, openShop(req.params.id).id);
     if (!req.uid) shop.phone = null; // Shopkeepers' numbers are only for people who have signed up.
     res.json({ shop, khata: khataFor(shop.id, req.uid), items: q(`SELECT p.*,i.price,i.in_stock FROM items i JOIN products p ON p.id=i.product_id JOIN categories c ON c.id=p.category_id WHERE i.shop_id=? ORDER BY c.sort,p.name_en,p.id`, shop.id) });
   });
@@ -160,7 +163,7 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
   app.get('/api/find', visitor, (req, res) => {
     const words = text(String(req.query.q ?? ''), 60).toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6);
     res.json(!words.length ? [] : q(`SELECT p.*,i.price,s.id shop_id,s.name,s.name_hi shop_hi FROM products p CROSS JOIN items i ON i.product_id=p.id JOIN shops s ON s.id=i.shop_id
-      WHERE i.in_stock=1 AND s.status='approved' AND ${words.map(() => `instr(lower(p.name_en||' '||p.name_hi),?)>0`).join(' AND ')} ORDER BY s.is_open DESC,p.name_en,p.id,s.name LIMIT 30`, ...words));
+      WHERE i.in_stock=1 AND s.status='approved' AND ${words.map(() => `instr(lower(p.name_en||' '||p.name_hi),?)>0`).join(' AND ')} ORDER BY ${OPEN()} DESC,p.name_en,p.id,s.name LIMIT 30`, ...words));
   });
   const cleanLines = v => {
     bad(!Array.isArray(v) || v.length > 100, 'Your list is empty');
@@ -170,7 +173,7 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
   };
   app.post('/api/match', user, (req, res) => {
     const want = cleanLines(req.body?.lines), ids = JSON.stringify([...want.keys()]);
-    const out = q(`SELECT ${SHOP} ${FROM} WHERE s.status='approved'`).map(shop => {
+    const out = q(`SELECT ${SHOP()} ${FROM} WHERE s.status='approved'`).map(shop => {
       const have = new Map(q('SELECT product_id,price FROM items WHERE shop_id=? AND product_id IN (SELECT value FROM json_each(?)) AND in_stock=1', shop.id, ids).map(i => [i.product_id, i.price]));
       let total = 0; const missing = [];
       for (const [id, qty] of want) have.has(id) ? total += have.get(id) * qty : missing.push(id);
@@ -192,7 +195,7 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
   const view = (o, who, known) => {
     const { code, code_fails, code_locked_until, client_key, ...pub } = o;
     const c = one('SELECT name,phone FROM users WHERE id=?', o.customer_id);
-    const s = known || one(`SELECT ${SHOP} ${FROM} WHERE s.id=?`, o.shop_id);
+    const s = known || one(`SELECT ${SHOP()} ${FROM} WHERE s.id=?`, o.shop_id);
     const v = { ...pub, customer: c, shop: s, lines: q('SELECT * FROM order_lines WHERE order_id=? ORDER BY id', o.id) };
     if (['packed', 'out'].includes(o.status)) v.khata_ok = canKhata(o, o.id);
     if (who === 'customer') {
@@ -211,7 +214,7 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
     const again = one('SELECT id FROM orders WHERE customer_id=? AND client_key=?', req.uid, key);
     if (again) return res.json({ id: again.id });
     const shop = openShop(b.shopId);
-    bad(!shop.is_open, 'This shop is closed right now');
+    bad(!shop.open_now, 'This shop is closed right now');
     bad(shop.owner_id === req.uid, 'You cannot order from your own shop');
     bad(!['pickup', 'delivery'].includes(b.fulfilment), 'Choose pickup or delivery');
     bad(b.fulfilment === 'delivery' && !shop.delivers, 'This shop does not deliver');
@@ -251,20 +254,24 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
   app.post('/api/orders/:id/cancel', user, (req, res) => { const o = mine(req); tx(db, () => move(o, ['placed', 'quoted', 'approved'], 'cancelled', 'customer')); res.json({}); });
 
   // Used by the shop counter and by the delivery app.
+  const LOCKED = 'Wrong code 5 times. Wait 10 minutes';
   const handover = (o, body, actor) => {
     // Packed goes straight to handover. 'out' is only used by the delivery app (v2).
     bad(!['packed', 'out'].includes(o.status), 'This order has already moved on. Refresh and try again', 409);
     bad(!METHODS.includes(body?.method), 'Choose how they paid');
-    bad(o.code_locked_until > now(), 'Too many tries. Wait 10 minutes', 429);
-    if (String(body.code ?? '') !== o.code) {
+    // The shop may finish without the code if the customer does not have it. Both sides then see that it was done this way.
+    const free = actor === 'shop' && body.noCode === true;
+    bad(!free && o.code_locked_until > now(), LOCKED, 429);
+    if (!free && String(body.code ?? '') !== o.code) {
       const n = o.code_fails + 1;
       run('UPDATE orders SET code_fails=?,code_locked_until=? WHERE id=?', n >= 5 ? 0 : n, n >= 5 ? now() + 600_000 : 0, o.id);
-      throw new Fail(400, 'Wrong code. Ask the customer to check it');
+      throw n >= 5 ? new Fail(429, LOCKED) : new Fail(400, `Wrong code. Tries left: ${5 - n}. Look at the customer's phone`);
     }
     bad(body.method === 'khata' && !canKhata(o, o.id), 'Khata is not allowed for this bill');
     tx(db, () => {
       const payment_state = body.method === 'khata' ? 'khata' : actor === 'shop' ? 'confirmed' : 'collected';
-      move(o, ['packed', 'out'], 'done', actor, { method: body.method, payment_state });
+      move(o, ['packed', 'out'], 'done', actor, { method: body.method, payment_state, no_code: free ? 1 : 0 });
+      if (free) event(o.id, 'no_code', actor);
       if (body.method === 'khata') run(`INSERT INTO khata_entries(shop_id,customer_id,kind,amount,order_id,at) VALUES(?,?,'udhar',?,?,?)`, o.shop_id, o.customer_id, o.total, o.id, now());
     });
   };
@@ -288,7 +295,7 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
   // ---- shopkeeper ----
   const newDeliveryCode = () => { let c; do c = digits(6); while (one('SELECT 1 x FROM shops WHERE delivery_code=?', c)); return c; };
   const DEV = /[\u0900-\u097F]/;
-  const clock = v => { bad(!/^([01]\d|2[0-3]):[0-5]\d$/.test(v), 'Choose opening and closing time'); return v; };
+  const clock = v => { bad(!/^([01]\d|2[0-3]):[03]0$/.test(v), 'Choose opening and closing time'); return v; };
   // If nothing was typed in Hindi, the team adds the Hindi name when approving.
   const shopFields = (b, old) => { const inHi = text(b?.nameHi, 60), name = text(b?.name, 60) || inHi, landmark = text(b?.landmark, 100, 'Enter a landmark near your shop'); const hi = (v, was, wasHi) => DEV.test(v) ? v : v === was ? wasHi : '';
     const keep = (v, was, wasHi) => wasHi && v === wasHi ? was : v;
@@ -345,7 +352,7 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
     const id = req.shop.id, ids = new Set(q(`SELECT id FROM orders WHERE shop_id=? AND status IN ('placed','quoted','approved','packed','out')`, id).map(o => o.id));
     for (const o of q(`SELECT id FROM orders WHERE shop_id=? AND payment_state IN ('collected','missing')`, id)) ids.add(o.id);
     q(`SELECT id,created_at FROM orders WHERE shop_id=? ${RECENT}`, id).forEach((o, i) => { if (i < 30 || o.created_at > now() - 864e5) ids.add(o.id); });
-    const shop = one(`SELECT ${SHOP} ${FROM} WHERE s.id=?`, id);
+    const shop = one(`SELECT ${SHOP()} ${FROM} WHERE s.id=?`, id);
     res.json([...ids].sort((a, b) => b - a).map(i => view(one('SELECT * FROM orders WHERE id=?', i), 'shop', shop)));
   });
   const act = (name, fn) => app.post(`/api/my/orders/:id/${name}`, owner, (req, res) => { fn(shopOrder(req.params.id, req.shop.id), req.body || {}); res.json({}); });

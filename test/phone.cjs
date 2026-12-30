@@ -4,7 +4,8 @@ const out = process.argv[2], site = path.resolve(__dirname, '../dist/phone'), TY
 fs.mkdirSync(out, { recursive: true });
 const asked = [], srv = http.createServer((q, r) => { let p = new URL(q.url, 'http://x').pathname; asked.push(p); if (p.endsWith('/')) p += 'index.html'; const f = path.join(site, p); if (!fs.existsSync(f)) return r.writeHead(404).end(); r.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' }).end(fs.readFileSync(f)); });
 (async () => {
-  await new Promise(r => srv.listen(0, r)); const b = await chromium.launch(), c = await b.newContext({ viewport: { width: 390, height: 844 } }), p = await c.newPage(), errs = [];
+  await new Promise(r => srv.listen(0, r)); const b = await chromium.launch(), c = await b.newContext({ viewport: { width: 390, height: 844 } }); await c.clock.install({ time: Math.floor(Date.now() / 864e5) * 864e5 + 6.5 * 36e5 }); // noon in India, shops are open
+  const p = await c.newPage(), errs = [];
   p.setDefaultTimeout(9000); p.on('pageerror', e => errs.push(e.message)); p.on('console', m => m.type() === 'error' && errs.push(m.text())); p.on('dialog', d => d.accept());
   const url = `http://localhost:${srv.address().port}/`, tap = n => p.getByRole('button', { name: n, exact: true }).first().click(), tab = n => p.getByRole('navigation').getByRole('button', { name: n }).click();
   const shot = async n => { await p.waitForTimeout(400); await p.screenshot({ path: `${out}/${n}.png` }); };

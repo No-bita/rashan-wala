@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import { Banknote, Check, ChevronRight, CircleCheck, ClipboardList, Clock, Globe, House, LocateFixed, MapPin, NotebookText, Phone, Plus, ReceiptText, ShieldCheck, ShoppingBasket, Smartphone, Store, UserRound, X } from 'lucide-react';
-import { Btn, Field, Form, LangPick, Note, Pack, Sheet, State, Stepper, Sure, clock, day, far, landmarkOf, locate, mapsLink, methodName, nameOf, placeName, pop, rs, shopName, sizeOf, t, toast, useAlert, usePop, when } from '../../shared/core.jsx';
+import { Btn, Field, Form, LangPick, Note, Pack, Sheet, State, Stepper, Sure, day, far, hoursOf, landmarkOf, locate, mapsLink, methodName, nameOf, placeName, pop, rs, shopName, sizeOf, t, toast, useAlert, usePop, when } from '../../shared/core.jsx';
 import { Me, STATUS, address, api, basket, clearBasket, count, editBasket, go, role, setQty, signOut, spot, token, useLive, useRoute } from './session.js';
 import { nearest } from '../../shared/near.js';
 import { Localities, SignUp } from './signup.jsx';
@@ -18,6 +18,7 @@ export function Customer() {
   const orders = useLive(guest ? null : '/orders', waiting ? 8000 : 600_000, !waiting), busy = !!orders.data?.some(o => !OVER.includes(o.status));
   useEffect(() => setWaiting(busy), [busy]);
   useAlert(orders.data?.filter(o => o.status === 'quoted').map(o => `${o.id}-${o.updated_at}`), t('Check the final bill'));
+  useAlert(orders.data?.filter(o => o.no_code).map(o => o.id), n => t('Order {n}: the shop finished it without your code', { n }));
   const [, page, id, extra] = route.split('/');
   const active = orders.data?.filter(o => !OVER.includes(o.status)).length;
   const tab = { khata: '/khata', orders: '/orders', order: '/orders', me: '/me' }[page] || '/';
@@ -73,7 +74,7 @@ export function Storefront({ id, find, preview }) {
   const add = i => b.shop && !here ? setSwap(i) : setQty(shop, i.id, 1);
   return <><Top back={preview ? '/shop' : '/'} title={shop ? shopName(shop) : b.shop?.id === Number(id) ? shopName(b.shop) : ''} sub={shop && `${landmarkOf(shop)}, ${placeName(shop)}`} right={shop?.phone && <a className="icon grey" aria-label={t('Call the shop')} href={`tel:${shop.phone}`}><Phone size={22} /></a>} />
     <main className="main has-foot"><State live={live}>{shop && <>
-      {preview && <p className="card gold">{t('This is how customers see your shop.')}</p>}<div className="tg"><OpenTag s={shop} /><span className="tag white"><Clock size={15} />{clock(shop.opens)} – {clock(shop.closes)}</span><span className="tag white">{shop.delivers ? t('Delivers home') : t('Pick up only')}</span></div>
+      {preview && <p className="card gold">{t('This is how customers see your shop.')}</p>}<div className="tg"><OpenTag s={shop} /><span className="tag white"><Clock size={15} />{hoursOf(shop)}</span><span className="tag white">{shop.delivers ? t('Delivers home') : t('Pick up only')}</span></div>
       <SearchBox q={q} set={setQ} label={t('Search in this shop')} /><Cats cat={cat} set={setCat} only={new Set(items.map(i => i.category_id))} />
       {!items.length ? <p className="quiet">{t('This shop has not added items yet.')}</p> : !list.length ? <><p className="quiet">{t('Not found here. Type it in the basket and the shop will check.')}</p>{n > 0 && <Btn kind="line" onClick={() => go('/basket')}>{t('Type what you need')}</Btn>}</> :
         <div className="rows">{list.map(p => <div className="row" key={p.id}><Pack p={p} /><div className="grow"><h3>{nameOf(p)}</h3><small>{sizeOf(p)}</small><span className="amt">{rs(p.price)}</span></div>{!p.in_stock ? <span className="tag">{t('Finished')}</span> : preview ? null : lines[p.id] ? <Stepper qty={lines[p.id]} set={v => setQty(shop, p.id, v)} /> : <Btn kind="small" aria-label={`${t('Add')}: ${nameOf(p)} ${sizeOf(p)}`} onClick={() => add(p)}><Plus size={18} />{t('Add')}</Btn>}</div>)}</div>}
@@ -126,7 +127,7 @@ function Orders({ live }) {
   const os = live.data || [], now = os.filter(o => !OVER.includes(o.status)), past = os.filter(o => OVER.includes(o.status));
   return <main className="main page"><h1>{t('Orders')}</h1><State live={live}>{!os.length && <Note Icon={ClipboardList} text={t('No orders yet.')}><Btn onClick={() => go('/')}>{t('See shops')}</Btn></Note>}
     {now.length > 0 && <h2>{t('Current')}</h2>}{now.map(o => <button key={o.id} className={`card shop ${o.status === 'quoted' ? 'gold' : ''}`} onClick={() => go(`/order/${o.id}`)}><i className="ic lg"><ReceiptText size={28} /></i><div className="grow"><h3>{shopName(o.shop)}</h3><small>{[t('Order {n}', { n: o.id }), t('{n} items', { n: o.lines.length }), o.total && rs(o.total)].filter(Boolean).join(' · ')}</small><div className="tg"><span className={`tag ${o.status === 'quoted' ? 'gold' : 'ok'}`}>{t(STATUS(o))}</span></div></div><ChevronRight /></button>)}
-    {past.length > 0 && <><h2>{t('Past orders')}</h2><div className="rows">{past.map(o => <button className="row" key={o.id} onClick={() => go(`/order/${o.id}`)}><div className="grow"><h3>{shopName(o.shop)}</h3><small>{day(o.created_at)}</small><div className="tg"><span className={`tag ${o.status === 'done' ? 'ok' : ''}`}>{t(STATUS(o))}</span></div></div>{o.total && <span className="amt">{rs(o.total)}</span>}</button>)}</div></>}
+    {past.length > 0 && <><h2>{t('Past orders')}</h2><div className="rows">{past.map(o => <button className="row" key={o.id} onClick={() => go(`/order/${o.id}`)}><div className="grow"><h3>{shopName(o.shop)}</h3><small>{day(o.created_at)}</small><div className="tg"><span className={`tag ${o.status === 'done' ? 'ok' : ''}`}>{t(STATUS(o))}</span>{o.no_code > 0 && <span className="tag gold">{t('Without code')}</span>}</div></div>{o.total && <span className="amt">{rs(o.total)}</span>}</button>)}</div></>}
   </State></main>;
 }
 
@@ -150,7 +151,8 @@ function Order({ id, reloadAll }) {
     {['cancelled', 'rejected'].includes(o.status) && <Btn onClick={() => go('/')}>{t('See shops')}</Btn>}
     {['approved', 'packed', 'out'].includes(o.status) && <div className="card"><div className="row"><i className="ic">{o.method === 'khata' ? <NotebookText /> : <Banknote />}</i><h3 className="grow">{pays}</h3></div></div>}
     {o.status === 'done' && <div className="card"><h3>{o.method === 'khata' ? t('{p} added to khata', { p: rs(o.total) }) : t('Paid {p} by {m}', { p: rs(o.total), m: methodName(o.method) })}</h3>{o.method !== 'khata' && <p>{o.payment_state === 'confirmed' ? t('The shop has confirmed your payment.') : o.payment_state === 'missing' ? t('The shop says this payment has not reached them. Please talk to the shop.') : t('Waiting for the shop to confirm the payment.')}</p>}</div>}
-    {o.status === 'done' && <Invite />}
+    {o.no_code > 0 && <div className="card gold"><h3>{t('Finished without your code')}</h3><p>{t('Did not get your items? Call the shop.')}</p></div>}
+    {o.status === 'done' && !o.no_code && <Invite />}
     {!quoted && <details className="card"><summary>{t('See items')} · {t('{n} items', { n: o.lines.length })}<ChevronRight /></summary><Lines o={o} /></details>}
     <CallShop s={o.shop} />
     {o.fulfilment === 'pickup' && !OVER.includes(o.status) && <a className="btn line" href={mapsLink(o.shop.lat !== null ? `${o.shop.lat},${o.shop.lng}` : `${o.shop.name}, ${o.shop.landmark}, ${o.shop.locality}`)} target="_blank" rel="noreferrer"><MapPin size={20} />{t('Directions')}</a>}

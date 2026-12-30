@@ -50,4 +50,6 @@ To add another category, extend `server/catalog.js`. Orders and khata do not dep
 
 `node test/shopkeeper.cjs <folder for pictures>` checks the mistakes that would cost a shopkeeper money.
 
+`node test/closing.cjs <folder for pictures>` checks closing time, wrong codes and finishing without a code.
+
 Check the APK with `node test/phone.cjs <folder for pictures>`.

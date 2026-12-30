@@ -1,6 +1,7 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import { Banknote, BellRing, Check, ChevronRight, ClipboardList, Clock, Eye, LayoutDashboard, MapPin, NotebookText, Package, Pencil, Phone, Plus, Settings, Share2, ShieldCheck, ShoppingBag, Smartphone, Store, User } from 'lucide-react';
-import { Btn, Field, Form, HALF_HOURS, LangPick, Money, Note, Options, Pack, Sheet, State, Stepper, Sure, Switch, UNIT_NAMES, clock, day, landmarkOf, locate, methodName, nameOf, replaces, rs, shopName, sizeOf, t, toPaise, toast, useAlert, when } from '../../shared/core.jsx';
+import { Btn, Field, Form, HALF_HOURS, LangPick, Money, Note, Options, Pack, Sheet, State, Stepper, Sure, Switch, UNIT_NAMES, clock, day, hoursOf, landmarkOf, locate, methodName, nameOf, replaces, rs, shopName, sizeOf, t, toPaise, toast, useAlert, when } from '../../shared/core.jsx';
+import { minutesLeft } from '../../shared/hours.js';
 import { Me, api, basket, count, go, newKey, role, signOut, useLive, useRoute } from './session.js';
 import { Cats, Choice, Lines, SearchBox, Tabs, Top, finder } from './parts.jsx';
 import { Storefront } from './customer.jsx';
@@ -16,7 +17,7 @@ const total = ks => ks.reduce((s, k) => s + Math.max(0, k.due || 0), 0);
 const About = ({ v = {} }) => <><Field label={t('Shop name in Hindi')} name="nameHi" maxLength={60} required defaultValue={v.nameHi ?? v.name_hi} /><Field data-other label={t('Shop name in English')} placeholder={t('Not necessary')} name="name" maxLength={60} defaultValue={v.nameHi !== undefined ? v.name : v.name === v.name_hi ? '' : v.name} /></>;
 const Where = ({ v = {} }) => { const { localities } = useContext(Me), hours = HALF_HOURS.map(h => [h, clock(h)]), [delivers, set] = useState(v.delivers ?? 1); return <><Options label={t('Locality')} name="locality" defaultValue={v.locality} options={localities.map(l => [l.id, nameOf(l)])} />
   <Field label={t('Landmark')} placeholder={t('Like: near Shiv Mandir')} name="landmark" maxLength={100} required defaultValue={v.name ? landmarkOf(v) : ''} />
-  <div className="two"><Options label={t('Opens')} name="opens" defaultValue={v.opens || '08:00'} options={hours} /><Options label={t('Closes')} name="closes" defaultValue={v.closes || '20:00'} options={hours} /></div>
+  <div className="two"><Options label={t('Opens')} name="opens" defaultValue={v.opens || '08:00'} options={hours} /><Options label={t('Closes')} name="closes" defaultValue={v.closes || '20:00'} options={hours} /></div><small>{t('No new orders come outside these hours. The same time in both means open all day.')}</small>
   <div className="card"><Switch on={delivers} set={set} label={t('We deliver to homes')} /></div><input type="hidden" name="delivers" value={delivers ? '1' : ''} /></>; };
 const shaped = f => ({ ...f, delivers: !!f.delivers });
 
@@ -34,6 +35,10 @@ export function Shop() {
   const route = useRoute(), orders = useLive('/my/orders'), khata = useLive('/my/khata', 60000), items = useLive('/my/items', 60000);
   // Khata refreshes once a minute, and straight away when a khata or handover screen opens.
   useEffect(() => { if (/^\/khata|\/hand$/.test(route)) khata.reload(); }, [route]);
+  // Half an hour before closing the shop is told once, on whichever screen it is.
+  const { shop } = useContext(Me), [now, tick] = useState(Date.now); useEffect(() => { const i = setInterval(() => tick(Date.now()), 20_000); return () => clearInterval(i); }, []);
+  const left = minutesLeft(shop.opens, shop.closes, now), soon = shop.status === 'approved' && !!shop.is_open && left > 0 && left <= 30;
+  useAlert([soon && Math.floor(now / 60_000) + left].filter(Boolean), t('New orders will stop at {x}', { x: clock(shop.closes) }));
   useAlert(orders.data?.filter(o => o.status === 'placed').map(o => o.id), t('New order'));
   useAlert(orders.data?.filter(o => o.status === 'approved').map(o => o.id), n => t('Order {n}: bill approved. Pack it now', { n }));
   useAlert(orders.data?.filter(byCustomer).map(o => o.id), n => t('Order {n}: the customer cancelled', { n }));
@@ -45,13 +50,13 @@ export function Shop() {
       : page === 'orders' ? <Orders live={orders} />
       : page === 'order' ? <State live={orders}>{!order ? <Gone /> : act === 'check' && ['placed', 'quoted'].includes(order.status) ? <Quote key={id} o={order} reload={orders.reload} /> : act === 'hand' && ['packed', 'out'].includes(order.status) ? <Hand key={id} o={order} khata={khata.data?.find(x => x.customer_id === order.customer_id)} reload={() => { orders.reload(); khata.reload(); }} /> : <Details o={order} reload={orders.reload} />}</State>
       : page === 'khata' ? id === 'new' ? <AddCustomer reload={khata.reload} /> : id ? <State live={khata}>{!k ? <Gone /> : k.status === 'requested' || act === 'limit' ? <Limit key={id} k={k} reload={khata.reload} /> : <OneKhata key={id} k={k} reload={khata.reload} />}</State> : <Khata live={khata} />
-      : page === 'shop' ? id === 'edit' ? <Edit /> : id === 'preview' ? <Preview /> : <MyShop /> : <Dashboard orders={orders} khata={khata} items={items} />}
+      : page === 'shop' ? id === 'edit' ? <Edit /> : id === 'preview' ? <Preview /> : <MyShop /> : <Dashboard left={left} soon={soon} orders={orders} khata={khata} items={items} />}
     {!full && <Tabs at={tab} items={[['/', LayoutDashboard, 'Dashboard'], ['/items', Package, 'My items'], ['/orders', ClipboardList, 'Orders', needs], ['/shop', Settings, 'My shop']]} />}</div>;
 }
 const Gone = () => <><Top back="/" title={t('Not found')} /><main className="main"><p className="quiet">{t('Not found')}</p></main></>;
 
 // ---- S3, S4: waiting for our visit, then the dashboard ----
-function Dashboard({ orders, khata, items }) {
+function Dashboard({ orders, khata, items, left, soon }) {
   const me = useContext(Me), { shop } = me, os = orders.data || [], fresh = os.filter(o => o.status === 'placed'), pack = os.filter(o => o.status === 'approved'), ks = khata.data || [], today = new Date().toDateString();
   const asks = ks.filter(k => k.status === 'requested' || k.entries.some(e => e.flag === 'open')).length;
   const Go = ({ Icon, to, children }) => <button className="row" onClick={() => go(to)}><i className="ic o"><Icon /></i><h3 className="grow">{children}</h3><ChevronRight /></button>;
@@ -59,7 +64,8 @@ function Dashboard({ orders, khata, items }) {
     <h2>{t('Do this until then')}</h2><div className="rows"><Go Icon={Package} to="/items/add">{t('Add your items')}</Go><Go Icon={NotebookText} to="/khata">{t('Start customer khata')}</Go></div><small>{t('You do not need to give any documents.')}</small></main>;
   return <main className="main page"><div><h1>{shopName(shop)}</h1><small>{place(me)}</small></div>
     {shop.status === 'stopped' && <div className="card gold"><h3>{t('Customers cannot see your shop right now')}</h3><p>{t('Please talk to the Rashan-Wala team.')}</p></div>}
-    <div className={`card ${shop.is_open ? 'live' : ''}`}><Switch on={shop.is_open} set={async v => { await api('POST', '/my/open', { open: v }); await me.reload(); }} label={v => <><b className="h2">{v ? t('Shop is open') : t('Shop is closed')}</b><small>{v ? t('Customers can order') : t('Customers cannot order now')}</small></>} /></div>
+    <div className={`card ${shop.is_open && left > 0 ? 'live' : ''}`}><Switch on={shop.is_open} set={async v => { await api('POST', '/my/open', { open: v }); await me.reload(); }} label={v => <><b className="h2">{v && left > 0 ? t('Shop is open') : t('Shop is closed')}</b><small>{!v ? t('Customers cannot order now') : left > 0 ? t('Customers can order') : t('It opens by itself at {x}', { x: clock(shop.opens) })}</small></>} />{!left && <Btn kind="line" onClick={() => go('/shop/edit')}><Clock size={18} />{t('Change hours')}</Btn>}</div>
+    {soon && <div className="card gold"><h3>{t('Closing in {n} minutes', { n: left })}</h3><p>{t('No new orders after {x}. You can finish the orders you have.', { x: clock(shop.closes) })}</p><Btn kind="line" onClick={() => go('/shop/edit')}><Clock size={18} />{t('Change hours')}</Btn></div>}
     <State live={orders}>{fresh.length > 0 ? <button className="card shop gold" onClick={() => go(fresh.length === 1 ? `/order/${fresh[0].id}/check` : '/orders')}><i className="ic lg o"><BellRing size={28} /></i><div className="grow"><h2>{t('New orders: {n}', { n: fresh.length })}</h2><small>{fresh.map(o => o.customer.name).slice(0, 3).join(', ')}</small></div><ChevronRight /></button> : <small>{t('Keep this page open to hear new orders.')}</small>}
       {pack.length > 0 && <button className="card shop gold" onClick={() => go(pack.length === 1 ? `/order/${pack[0].id}` : '/orders')}><i className="ic lg o"><Package size={28} /></i><div className="grow"><h2>{t('Orders to pack: {n}', { n: pack.length })}</h2><small>{pack.map(o => o.customer.name).slice(0, 3).join(', ')}</small></div><ChevronRight /></button>}
       <button className="khata" onClick={() => go('/khata')}><NotebookText size={34} /><div className="grow"><h2>{t('Udhar khata')}</h2><p>{asks ? t('To check: {n}', { n: asks }) : t('Total to collect')}</p></div><b>{khata.data ? rs(total(ks)) : ''}</b></button>
@@ -105,7 +111,7 @@ function Orders({ live }) {
     ['Waiting for the customer to approve', o => o.status === 'quoted', o => <Btn kind="line" onClick={() => go(`/order/${o.id}/check`)}>{t('Change bill')}</Btn>]];
   return <main className="main page"><h1>{t('Orders')}</h1><State live={live}>{!os.length && <Note Icon={ClipboardList} text={t('No orders yet.')} />}
     {groups.map(([h, f, Do]) => { const g = os.filter(f); return g.length > 0 && <section className="group" key={h}><h2>{t(h)}</h2>{g.map(o => <article className={`card ${o.status === 'placed' ? 'gold' : ''}`} key={o.id}><div className="row"><button className="row grow plain" onClick={() => go(`/order/${o.id}`)}><div className="grow"><h3>{o.customer.name}</h3><small>{[t('Order {n}', { n: o.id }), t('{n} items', { n: o.lines.length }), o.total && rs(o.total)].filter(Boolean).join(' · ')}</small><small>{o.status === 'placed' ? when(o.created_at) : o.address}</small><div className="tg"><span className="tag white">{o.fulfilment === 'pickup' ? t('Pick up') : t('Home delivery')}</span></div></div></button><Call phone={o.customer.phone} /></div>{Do(o)}</article>)}</section>; })}
-    {past.length > 0 && <><h2>{t('Past orders')}</h2><div className="rows">{past.map(o => <button className="row" key={o.id} onClick={() => go(`/order/${o.id}`)}><div className="grow"><h3>{o.customer.name}</h3><small>{day(o.created_at)}{o.status === 'done' && ` · ${methodName(o.method)}`}</small><div className="tg"><span className={`tag ${o.status === 'done' ? 'ok' : ''}`}>{t(TELL[o.status])}</span></div></div>{o.total > 0 && <span className="amt">{rs(o.total)}</span>}</button>)}</div></>}
+    {past.length > 0 && <><h2>{t('Past orders')}</h2><div className="rows">{past.map(o => <button className="row" key={o.id} onClick={() => go(`/order/${o.id}`)}><div className="grow"><h3>{o.customer.name}</h3><small>{day(o.created_at)}{o.status === 'done' && ` · ${methodName(o.method)}`}</small><div className="tg"><span className={`tag ${o.status === 'done' ? 'ok' : ''}`}>{t(TELL[o.status])}</span>{o.no_code > 0 && <span className="tag gold">{t('Without code')}</span>}</div></div>{o.total > 0 && <span className="amt">{rs(o.total)}</span>}</button>)}</div></>}
   </State></main>;
 }
 function Stop({ o, reload, decline }) {
@@ -116,7 +122,7 @@ function Stop({ o, reload, decline }) {
 const Person = ({ o }) => <div className="card"><div className="row"><div className="grow"><h3>{o.customer.name}</h3><small>{o.fulfilment === 'pickup' ? t('Pick up') : t('Home delivery')}</small></div><Call phone={o.customer.phone} /></div>{o.address && <p>{o.address}{o.landmark && <><br />{o.landmark}</>}</p>}{o.note && <p><b>{t('Customer note')}:</b> {o.note}</p>}</div>;
 function Details({ o, reload }) {
   const next = { placed: [t('Check items and prices'), () => go(`/order/${o.id}/check`)], quoted: [t('Change bill'), () => go(`/order/${o.id}/check`)], approved: [t('Mark packed'), async () => { try { await post(o, 'pack'); } finally { await reload(); } }], packed: [t('Hand over'), () => go(`/order/${o.id}/hand`)] }[o.status];
-  return <><Top back="/orders" title={t('Order {n}', { n: o.id })} sub={o.status === 'placed' ? t('New order') : t(TELL[o.status])} /><main className="main"><Person o={o} />{byCustomer(o) && <div className="card gold"><h3>{t('The customer cancelled this order. Do not give the items.')}</h3></div>}{o.reason && <div className="card"><p>{t(o.reason)}</p></div>}<Lines o={o} pictures={Pack} />{o.method && <p>{t('Payment')}: <b>{methodName(o.method)}</b></p>}
+  return <><Top back="/orders" title={t('Order {n}', { n: o.id })} sub={o.status === 'placed' ? t('New order') : t(TELL[o.status])} /><main className="main"><Person o={o} />{byCustomer(o) && <div className="card gold"><h3>{t('The customer cancelled this order. Do not give the items.')}</h3></div>}{o.reason && <div className="card"><p>{t(o.reason)}</p></div>}<Lines o={o} pictures={Pack} />{o.method && <p>{t('Payment')}: <b>{methodName(o.method)}</b></p>}{o.no_code > 0 && <p><span className="tag gold">{t('Without code')}</span></p>}
     {next && <Btn kind={o.status === 'quoted' ? 'line' : 'main'} onClick={next[1]}>{next[0]}</Btn>}{['placed', 'quoted', 'approved', 'packed'].includes(o.status) && <Stop o={o} reload={reload} decline={o.status === 'placed'} />}</main></>;
 }
 function Quote({ o, reload }) {
@@ -129,11 +135,14 @@ function Quote({ o, reload }) {
     <div className="foot"><Btn onClick={async () => { const bad = ls.find(l => l.available && !(toPaise(l.text) > 0)); if (bad) { setTried(true); document.getElementById(`price-${bad.id}`).focus(); throw new Error('Fill in the price of every item'); } await post(o, 'quote', { lines: ls.map(l => ({ id: l.id, available: l.available, qty: l.qty, price: l.available ? toPaise(l.text) : 0 })) }); toast(t('Bill sent')); await reload(); go('/orders'); }}>{t('Send bill to customer')}</Btn><Stop o={o} reload={reload} decline={o.status === 'placed'} /></div></>;
 }
 function Hand({ o, khata, reload }) {
-  const [method, set] = useState(o.method === 'khata' && !o.khata_ok ? null : o.method), due = khata?.due || 0;
+  const [method, set] = useState(o.method === 'khata' && !o.khata_ok ? null : o.method), [ask, setAsk] = useState(false), due = khata?.due || 0;
+  const finish = async code => { if (!method) throw new Error('Choose how they paid'); await post(o, 'handover', { ...code, method }); toast(t('Order completed')); reload(); go('/orders'); };
   return <><Top back="/orders" title={t('Handed over?')} sub={`${o.customer.name} · ${t('Order {n}', { n: o.id })}`} right={<Call phone={o.customer.phone} />} /><main className="main"><div className="cen"><small>{t('Total bill')}</small><p className="bigsum">{rs(o.total)}</p></div>
-    <Form label={t('Complete order')} onSubmit={async f => { if (!method) throw new Error('Choose how they paid'); await post(o, 'handover', { code: f.code.trim(), method }); toast(t('Order completed')); reload(); go('/orders'); }}><Field label={t("Enter the customer's 4-digit code")} name="code" inputMode="numeric" maxLength={4} required className="code" />
+    <Form label={t('Complete order')} onSubmit={f => finish({ code: f.code.trim() })}><Field label={t("Enter the customer's 4-digit code")} name="code" inputMode="numeric" maxLength={4} required className="code" />
       <fieldset><legend>{t('How did they pay?')}</legend><Choice name={t('How did they pay?')} value={method} set={set} options={[{ id: 'cash', Icon: Banknote, label: t('Cash') }, { id: 'upi', Icon: Smartphone, label: t('UPI') }, { id: 'khata', Icon: NotebookText, label: t('Khata'), off: !o.khata_ok, sub: !o.khata_ok && t('Not allowed for this bill') }]} /></fieldset>
-      <div className="card"><div className="row"><i className="ic o">{method === 'khata' ? <NotebookText /> : <Banknote />}</i><p className="grow">{method === 'khata' ? t("{x}'s due will go from {a} to {b}.", { x: o.customer.name, a: rs(due), b: rs(due + o.total) }) : t('Take the money first, then complete the order.')}</p></div></div></Form></main></>;
+      <div className="card"><div className="row"><i className="ic o">{method === 'khata' ? <NotebookText /> : <Banknote />}</i><p className="grow">{method === 'khata' ? t("{x}'s due will go from {a} to {b}.", { x: o.customer.name, a: rs(due), b: rs(due + o.total) }) : t('Take the money first, then complete the order.')}</p></div></div></Form>
+    <Btn kind="text" onClick={() => { if (!method) throw new Error('Choose how they paid'); setAsk(true); }}>{t('Customer does not have the code?')}</Btn>
+    {ask && <Sheet title={t('Complete without the code?')} close={() => setAsk(false)}><p>{t('Do this only after giving the items to {x}. They will see that no code was used.', { x: o.customer.name })}</p><p>{t('Payment')}: <b>{rs(o.total)} · {methodName(method)}</b></p><Btn onClick={() => finish({ noCode: true })}>{t('Items given, complete it')}</Btn><Btn kind="line" onClick={() => setAsk(false)}>{t('Not now')}</Btn></Sheet>}</main></>;
 }
 
 // ---- S11, S12, S13: khata ----
@@ -174,7 +183,7 @@ function OneKhata({ k, reload }) {
 // ---- My shop ----
 function MyShop() {
   const me = useContext(Me), { shop } = me, ok = shop.status === 'approved', Row = ({ on, children }) => <div className="row"><i className={`tick ${on ? 'on' : ''}`}>{on ? <Check size={16} /> : null}</i><span className="grow">{children}</span></div>;
-  return <main className="main page"><h1>{t('My shop')}</h1><div className="card"><div className="row"><div className="grow"><h2>{shopName(shop)}</h2><p className="where">{landmarkOf(shop)}, {place(me)}</p></div>{ok && <ShieldCheck className="yes" size={28} />}</div><small className="row"><Clock size={16} />{clock(shop.opens)} – {clock(shop.closes)}</small>
+  return <main className="main page"><h1>{t('My shop')}</h1><div className="card"><div className="row"><div className="grow"><h2>{shopName(shop)}</h2><p className="where">{landmarkOf(shop)}, {place(me)}</p></div>{ok && <ShieldCheck className="yes" size={28} />}</div><small className="row"><Clock size={16} />{hoursOf(shop)}</small>
       <div className="two"><Btn kind="line" onClick={() => go('/shop/edit')}><Pencil size={18} />{t('Edit')}</Btn><Btn kind="line" disabled={!ok} onClick={() => go('/shop/preview')}><Eye size={18} />{t('See as customer')}</Btn></div></div>
     <div className="card"><h3>{t('Shop check')}</h3><Row on={ok}>{ok ? t('Checked by our team') : t('Waiting for our team to approve')}</Row><Row on={shop.has_location}>{shop.has_location ? t('Shop location is saved') : t('Shop location is not saved')}</Row>
       <small>{t('Do this standing at your shop. Customers nearby will see it first.')}</small><Btn kind="line" onClick={async () => { await api('PUT', '/my/shop/location', await locate()); await me.reload(); toast(t('Location saved')); }}><MapPin size={20} />{shop.has_location ? t('Update location') : t('Save this location')}</Btn></div>
