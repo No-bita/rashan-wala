@@ -49,6 +49,9 @@ export function setUp(db) {
   // Databases made before customers could sign up without a code: everyone logged in there had used one.
   if (!db.prepare("SELECT 1 x FROM pragma_table_info('sessions') WHERE name='by_code'").get()) db.exec('ALTER TABLE sessions ADD COLUMN by_code INTEGER NOT NULL DEFAULT 0; UPDATE sessions SET by_code=1 WHERE user_id IS NOT NULL');
   if (!db.prepare("SELECT 1 x FROM pragma_table_info('orders') WHERE name='no_code'").get()) db.exec('ALTER TABLE orders ADD COLUMN no_code INTEGER NOT NULL DEFAULT 0');
+  // not_received: 0 no, 1 the customer says so and the team has not closed it, 2 closed by the team.
+  if (!db.prepare("SELECT 1 x FROM pragma_table_info('orders') WHERE name='not_received'").get()) db.exec('ALTER TABLE orders ADD COLUMN not_received INTEGER NOT NULL DEFAULT 0');
+  db.exec('CREATE INDEX IF NOT EXISTS i_orders_not_received ON orders(id) WHERE not_received=1');
   if (!db.prepare("SELECT 1 x FROM pragma_table_info('khata_entries') WHERE name='client_key'").get()) db.exec('ALTER TABLE khata_entries ADD COLUMN client_key TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS i_khata_key ON khata_entries(shop_id, customer_id, client_key) WHERE client_key IS NOT NULL');
   const loc = db.prepare('INSERT OR IGNORE INTO localities VALUES(?,?,?,?,?)');

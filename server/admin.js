@@ -17,6 +17,8 @@ export function adminRoutes(app, { db, q, one, run, now, adminCode, guard, sessi
   app.get('/api/team', team, (_req, res) => res.json({
     shops: q(`SELECT s.id,s.name,s.name_hi,s.landmark,s.landmark_hi,s.status,s.lat IS NOT NULL has_location,l.name_en locality,u.name owner,u.phone,(SELECT COUNT(*) FROM items i WHERE i.shop_id=s.id) items
       FROM shops s JOIN users u ON u.id=s.owner_id JOIN localities l ON l.id=s.locality ORDER BY s.status='pending' DESC,s.id DESC`),
+    reports: q(`SELECT o.id,o.total,o.method,o.fulfilment,o.address,o.updated_at finished,(SELECT MAX(at) FROM order_events e WHERE e.order_id=o.id AND e.event='not_received') at,c.name customer,c.phone customer_phone,s.name shop,u.phone shop_phone
+      FROM orders o JOIN users c ON c.id=o.customer_id JOIN shops s ON s.id=o.shop_id JOIN users u ON u.id=s.owner_id WHERE o.not_received=1 ORDER BY o.id`),
     requests: q(`SELECT a.phone,a.name,a.at,r.name invited_by,EXISTS(SELECT 1 FROM users u WHERE u.phone=a.phone AND u.code_hash IS NOT NULL) has_code FROM access_requests a LEFT JOIN users r ON r.id=a.referred_by ORDER BY a.at`),
     people: q(`SELECT u.phone,u.name,u.code_hash IS NOT NULL has_code,u.first_login_at,r.name invited_by,(SELECT COUNT(*) FROM users x WHERE x.referred_by=u.id AND x.first_login_at IS NOT NULL) invited FROM users u LEFT JOIN users r ON r.id=u.referred_by ORDER BY u.id DESC`),
     products: q('SELECT id,name_en,name_hi,size FROM products WHERE starter=0').filter(p => !DEV.test(p.name_hi)),
@@ -26,6 +28,11 @@ export function adminRoutes(app, { db, q, one, run, now, adminCode, guard, sessi
     bad(!s, 'Shop not found', 404); bad(!['approved', 'stopped'].includes(b.status), 'Choose approve or stop');
     if (b.status === 'approved') run(`UPDATE shops SET status='approved',name_hi=?,landmark_hi=? WHERE id=?`, hindi(b.name_hi, 'shop name'), hindi(b.landmark_hi, 'landmark'), s.id);
     else run(`UPDATE shops SET status='stopped' WHERE id=?`, s.id);
+    res.json({});
+  });
+  app.post('/api/team/reports/:id/close', team, (req, res) => {
+    const id = Number(req.params.id) || 0;
+    tx(db, () => { if (run('UPDATE orders SET not_received=2 WHERE id=? AND not_received=1', id).changes) run('INSERT INTO order_events(order_id,event,actor,at) VALUES(?,?,?,?)', id, 'report_closed', 'team', now()); });
     res.json({});
   });
   app.post('/api/team/codes', team, (req, res) => {

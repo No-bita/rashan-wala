@@ -137,6 +137,16 @@ run('an item finished on a bill can be marked finished in the shop too, and come
   await send({}); assert.equal(await stock(ram), 1);
 });
 
+run('a customer can report items not received, only when no code was used', async ({ asha, imran, ram, team, place, ready }) => {
+  const id = await place(), say = (b, who = asha, n = id) => who('POST', `/orders/${n}/not-received`, b), list = async () => (await team('GET', '/team')).d.reports; await ready(id, 'cash'); assert.equal((await say()).s, 409, 'not before it is finished');
+  await ram('POST', `/my/orders/${id}/handover`, { method: 'cash', noCode: true }); assert.equal((await say({}, imran)).s, 404); assert.deepEqual(await list(), []);
+  assert.equal((await say()).s, 200); assert.equal((await say()).s, 200); const [r, ...more] = await list(); assert.equal(more.length, 0); assert.deepEqual([r.id, r.shop, r.customer_phone.length, r.total > 0, r.at > 0], [id, 'Ram', 10, true, true]);
+  assert.equal((await ram('GET', '/my/orders')).d.find(o => o.id === id).not_received, 1); assert.equal((await asha('POST', `/team/reports/${id}/close`)).s, 401);
+  await say({ received: true }); assert.deepEqual(await list(), []); await say(); assert.equal((await list()).length, 1);
+  assert.equal((await team('POST', `/team/reports/${id}/close`)).s, 200); assert.deepEqual(await list(), []); assert.equal((await say()).s, 409, 'closed stays closed'); assert.equal((await asha('GET', `/orders/${id}`)).d.not_received, 2);
+  const b = await place(); await ready(b, 'cash'); await ram('POST', `/my/orders/${b}/handover`, { method: 'cash', code: (await asha('GET', `/orders/${b}`)).d.code }); assert.equal((await say({}, asha, b)).s, 409, 'the code proves it arrived');
+});
+
 run('people cannot see or change what is not theirs', async ({ asha, imran, gupta, ram, helper, anon, place }) => {
   const id = await place();
   assert.equal((await imran('GET', `/orders/${id}`)).s, 404);

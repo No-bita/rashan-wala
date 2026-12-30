@@ -136,15 +136,18 @@ const STEPS = { placed: 1, quoted: 2, approved: 3, packed: 4, out: 4, done: 5 };
 const Track = ({ o, box }) => { const at = STEPS[o.status]; return <ol className="card track" ref={box}>{[t('Order to shop'), t('Final bill from shop'), t('Your approval'), t('Packing'), t('Items to you')].map((x, i) => <li key={x} className={i < at ? 'dn' : i === at ? 'nw' : ''} aria-current={i === at ? 'step' : undefined}><i>{i < at && <Check size={16} />}</i>{x}</li>)}</ol>; };
 
 function Order({ id, reloadAll }) {
-  const [over, setOver] = useState(false), live = useLive(`/orders/${id}`, over ? 600_000 : 8000, over), o = live.data, [method, set] = useState(null), [sure, setSure] = useState(false), step = useRef(), track = useRef(), pay = useRef();
+  const [over, setOver] = useState(false), live = useLive(`/orders/${id}`, over ? 600_000 : 8000, over), o = live.data, [method, set] = useState(null), [sure, setSure] = useState(false), [lost, setLost] = useState(false), step = useRef(), track = useRef(), pay = useRef();
   // Only when the order really moves on: the finished steps and the new one show themselves in turn.
   useEffect(() => { const now = STEPS[o?.status], old = step.current; step.current = now || old; if (old && now > old) [...track.current?.querySelectorAll('i') || []].slice(old, now + 1).forEach((el, i) => pop(el, 0.6, i * 80)); }, [o?.status]);
   useEffect(() => setOver(!!o && OVER.includes(o.status)), [o?.status]);
   const post = async (p, b) => { try { await api('POST', `/orders/${id}/${p}`, b); } finally { await live.reload(); reloadAll(); } };
+  const bill = o && <details className="card" open={!!o?.code}><summary>{t('See items')} · {t('{n} items', { n: o.lines.length })}<ChevronRight /></summary><Lines o={o} /></details>;
   const k = o?.khata, quoted = o?.status === 'quoted', stop = <Btn kind="stop" onClick={() => setSure(true)}>{t('Cancel order')}</Btn>, pays = o?.method === 'khata' ? t('{p} will go to khata', { p: rs(o.total) }) : o && t('Pay {p} by {m}', { p: rs(o.total || 0), m: methodName(o.method) });
   return <><Top back="/orders" title={o ? t(STATUS(o)) : t('Order {n}', { n: id })} sub={o && `${t('Order {n}', { n: o.id })} · ${shopName(o.shop)}`} /><main className={`main ${quoted ? 'has-foot high' : ''}`}><State live={live}>{o && <>
     {o.status === 'placed' && <div className="card cen"><i className="big"><Clock size={40} /></i><h2>{t('Order sent')}</h2><p>{t('The final bill will appear here.')}</p></div>}
     {o.code && <div className="codebox"><small>{t('Your code')}</small><b>{o.code}</b><small>{t('Give this code only after you get your items.')}</small></div>}
+    {o.code && <div className="card"><h3>{t('Check before you give the code')}</h3><ol className="todo">{[t('Match every item and its quantity with the bill below.'), t('Packets should be sealed. Check the expiry date.'), o.method === 'khata' ? t('Do not pay now. {p} goes to your khata.', { p: rs(o.total) }) : t('Pay only {p}, the amount on the bill.', { p: rs(o.total) }), t('Tell the code last, when everything is right.')].map(x => <li key={x}>{x}</li>)}</ol><small>{t('Something missing or wrong? Tell the shopkeeper before giving the code.')}</small></div>}
+    {o.code && bill}
     {o.reason && <div className="card"><small>{t('Shop says')}</small><h3>{t(o.reason)}</h3></div>}
     {quoted && <><Lines o={o} pictures={Pack} /><section className="group" ref={pay}><h2>{t('How will you pay?')}</h2>
       <Choice name={t('How will you pay?')} value={method} set={set} options={[{ id: 'cash', Icon: Banknote, label: t('Cash') }, { id: 'upi', Icon: Smartphone, label: t('UPI') }, k?.status === 'approved' && { id: 'khata', Icon: NotebookText, label: t('Khata'), sub: k.left < o.total ? t('Over the limit. {p} left', { p: rs(k.left) }) : t('{p} left', { p: rs(k.left) }), off: k.left < o.total }]} />{method !== 'khata' && <small>{t('Pay the shop directly when you get your items.')}</small>}</section></>}
@@ -152,9 +155,12 @@ function Order({ id, reloadAll }) {
     {['cancelled', 'rejected'].includes(o.status) && <Btn onClick={() => go('/')}>{t('See shops')}</Btn>}
     {['approved', 'packed', 'out'].includes(o.status) && <div className="card"><div className="row"><i className="ic">{o.method === 'khata' ? <NotebookText /> : <Banknote />}</i><h3 className="grow">{pays}</h3></div></div>}
     {o.status === 'done' && <div className="card"><h3>{o.method === 'khata' ? t('{p} added to khata', { p: rs(o.total) }) : t('Paid {p} by {m}', { p: rs(o.total), m: methodName(o.method) })}</h3>{o.method !== 'khata' && <p>{o.payment_state === 'confirmed' ? t('The shop has confirmed your payment.') : o.payment_state === 'missing' ? t('The shop says this payment has not reached them. Please talk to the shop.') : t('Waiting for the shop to confirm the payment.')}</p>}</div>}
-    {o.no_code > 0 && <div className="card gold"><h3>{t('Finished without your code')}</h3><p>{t('Did not get your items? Call the shop.')}</p></div>}
+    {o.no_code > 0 && <div className="card gold"><h3>{t('Finished without your code')}</h3>{o.not_received === 1 ? <><p>{t('You said the items did not arrive. The shop and our team can see this.')}</p><Btn kind="line" onClick={() => post('not-received', { received: true })}>{t('I got the items now')}</Btn></>
+      : o.not_received === 2 ? <p>{t('You said the items did not arrive. Our team has closed this.')}</p>
+      : <><p>{t('Did not get your items? Call the shop first. If that does not help, tell our team.')}</p><Btn kind="line" onClick={() => setLost(true)}>{t('Items not received')}</Btn></>}</div>}
+    {lost && <Sheet title={t('Items not received?')} close={() => setLost(false)}><p>{t('Our team will see this order, your name and your phone number. The shop will see it too.')}</p><Btn kind="bad" onClick={async () => { await post('not-received'); setLost(false); }}>{t('Yes, tell the team')}</Btn><Btn kind="line" onClick={() => setLost(false)}>{t('Not now')}</Btn></Sheet>}
     {o.status === 'done' && !o.no_code && <Invite />}
-    {!quoted && <details className="card"><summary>{t('See items')} · {t('{n} items', { n: o.lines.length })}<ChevronRight /></summary><Lines o={o} /></details>}
+    {!quoted && !o.code && bill}
     <CallShop s={o.shop} />
     {o.fulfilment === 'pickup' && !OVER.includes(o.status) && <a className="btn line" href={mapsLink(o.shop.lat !== null ? `${o.shop.lat},${o.shop.lng}` : `${o.shop.name}, ${o.shop.landmark}, ${o.shop.locality}`)} target="_blank" rel="noreferrer"><MapPin size={20} />{t('Directions')}</a>}
     {['placed', 'approved'].includes(o.status) && stop}

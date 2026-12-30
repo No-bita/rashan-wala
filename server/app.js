@@ -256,6 +256,14 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
   });
   app.post('/api/orders/:id/cancel', user, (req, res) => { const o = mine(req); tx(db, () => move(o, ['placed', 'quoted', 'approved'], 'cancelled', 'customer')); res.json({}); });
 
+  // Only for orders the shop finished without the code. The customer can take it back until the team has closed it.
+  app.post('/api/orders/:id/not-received', user, (req, res) => {
+    const o = mine(req), says = req.body?.received ? 0 : 1;
+    bad(!o.no_code || o.not_received === 2, 'This order has already moved on. Refresh and try again', 409);
+    if (o.not_received !== says) tx(db, () => { run('UPDATE orders SET not_received=? WHERE id=?', says, o.id); event(o.id, says ? 'not_received' : 'received', 'customer'); });
+    res.json({});
+  });
+
   // Used by the shop counter and by the delivery app.
   const LOCKED = 'Wrong code 5 times. Wait 10 minutes';
   const handover = (o, body, actor) => {

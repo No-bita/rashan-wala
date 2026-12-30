@@ -2,7 +2,7 @@
 // NODE_PATH=$(npm root -g) node test/closing.cjs <folder for pictures>
 const { chromium } = require('playwright'), { spawn, execFileSync } = require('child_process'), fs = require('fs'), os = require('os'), path = require('path'), assert = require('assert');
 const out = process.argv[2], root = path.resolve(__dirname, '..'), base = 'http://localhost:4400', quiet = '--disable-warning=ExperimentalWarning';
-const env = { ...process.env, DB_FILE: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'rw-')), 'a.db'), PORT: '4400', SHOP_CODE: 'cholesamosa' };
+const env = { ...process.env, DB_FILE: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'rw-')), 'a.db'), PORT: '4400', SHOP_CODE: 'cholesamosa', TEAM_CODE: 'closing-team' };
 fs.mkdirSync(out, { recursive: true }); execFileSync('node', [quiet, 'server/demo.js', '--json', '--no-orders'], { cwd: root, env });
 const srv = spawn('node', [quiet, 'server/index.js'], { cwd: root, env, stdio: 'ignore' }); process.on('exit', () => srv.kill());
 const call = async (method, url, token, body) => { const r = await fetch(`${base}/api${url}`, { method, headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) }, body: body && JSON.stringify(body) }); assert.ok(r.ok, url); return r.json(); };
@@ -27,10 +27,14 @@ const half = h => { const d = new Date(Date.now() + 19_800_000 + h * 36e5); retu
   await hours('00:00', '00:00'); const item = (await call('GET', '/shops/1', buyer)).items[0];
   const packed = async key => { const id = (await call('POST', '/orders', buyer, { key, shopId: 1, lines: [{ productId: item.id, qty: 1 }], fulfilment: 'pickup' })).id; await call('POST', `/my/orders/${id}/quote`, shop, { lines: (await call('GET', `/orders/${id}`, buyer)).lines.map(l => ({ id: l.id, available: true, qty: 1, price: 5000 })) }); await call('POST', `/orders/${id}/approve`, buyer, { method: 'cash', total: 5000 }); await call('POST', `/my/orders/${id}/pack`, shop); return id; };
   // Wrong codes count down, then lock; the shop can still finish, and both sides see how
-  const id = await packed('a'), { code } = await call('GET', `/orders/${id}`, buyer), wrong = code === '1111' ? '2222' : '1111'; await c.reload(); await at(c, `/order/${id}`); await c.locator('.codebox').waitFor();
+  const id = await packed('a'), { code } = await call('GET', `/orders/${id}`, buyer), wrong = code === '1111' ? '2222' : '1111'; await c.reload(); await at(c, `/order/${id}`); await c.getByText('बिल के हिसाब से सिर्फ़ ₹50 दें।').waitFor(); await shot(c, 'check-before-code');
   const h = await phone(shop, 'shop'); await at(h, `/order/${id}/hand`); const box = h.locator('input.code'); await box.fill(wrong);
   for (const x of [/4 मौक़े बाकी/, /3 मौक़े बाकी/, /2 मौक़े बाकी/, /सिर्फ़ 1 मौक़ा बाकी/]) { await tap(h, 'ऑर्डर पूरा करें'); await alert(h, x); if (/3/.test(x)) await shot(h, 'tries-left'); } await tap(h, 'ऑर्डर पूरा करें'); await alert(h, '10 मिनट रुकें'); await shot(h, 'locked');
   await tap(h, 'ग्राहक के पास कोड नहीं है?'); await shot(h, 'without-code'); await tap(h, 'अभी नहीं'); assert.equal((await call('GET', `/orders/${id}`, buyer)).status, 'packed'); await tap(h, 'ग्राहक के पास कोड नहीं है?'); await tap(h, 'सामान दे दिया, पूरा करें');
   await alert(c, `ऑर्डर ${id}: दुकानदार ने आपके कोड के बिना पूरा किया`); await c.getByText('सामान नहीं मिला?').waitFor(); await c.getByRole('heading', { name: 'पूरा हुआ' }).waitFor(); await c.waitForTimeout(3600); await shot(c, 'customer-sees'); await h.getByText('बिना कोड के').first().waitFor(); await shot(h, 'shop-sees');
+  // Not received: the customer tells the team, the shop hears of it, the team settles it
+  await tap(c, 'सामान नहीं मिला'); await shot(c, 'report-asks'); await tap(c, 'हाँ, टीम को बताएँ'); await c.getByText('दुकानदार और हमारी टीम इसे देख सकते हैं').waitFor(); await shot(c, 'reported'); await alert(h, `ऑर्डर ${id}: ग्राहक का कहना है कि सामान नहीं मिला`); await at(h, `/order/${id}`); await h.getByText('कृपया उन्हें कॉल करें').waitFor(); await h.waitForTimeout(3600); await shot(h, 'shop-told');
+  const w = await (await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 })).newPage(); w.on('pageerror', e => errs.push(e.message)); await w.goto(`${base}/team/`); await w.getByLabel('Team code').fill('closing-team'); await tap(w, 'Log in'); await w.getByText('Customers who say items did not arrive').waitFor(); await w.getByText('Customers who say items did not arrive').scrollIntoViewIfNeeded(); await shot(w, 'team');
+  await tap(w, 'Mark as settled'); await tap(w, 'Yes, it is settled'); await w.getByText('Customers who say items did not arrive').waitFor({ state: 'detached' }); await c.reload(); await c.getByText('टीम ने यह मामला पूरा कर दिया है').waitFor();
   assert.deepEqual(errs, []); console.log('Closing and codes passed'); await b.close(); process.exit();
 })().catch(e => { console.error(e.stack.slice(0, 900)); process.exit(1); });

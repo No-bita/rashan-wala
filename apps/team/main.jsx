@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Btn, Field, Form, State, Toaster, client, store, toast } from '../../shared/core.jsx';
+import { Btn, Field, Form, State, Toaster, client, rs, store, toast } from '../../shared/core.jsx';
 
 // For the Rashan-Wala team only, so it is in English.
 const token = store('rw.team', null), { api, useLive } = client(token);
@@ -17,6 +17,7 @@ function Team() {
   return <div className="app full"><header className="top"><div><h1>Rashan-Wala team</h1></div><button className="link" onClick={async () => { await api('POST', '/logout').catch(() => {}); token.set(null); }}>Log out</button></header><main className="main"><State live={live}>{d && <>
     {code && <div className="codebox"><small>Code for {code.phone}. Shown only once.</small><b>{code.code}</b><small>Give it to this person only. Any older code has stopped working.</small></div>}
     {d.people.every(p => p.phone.startsWith('1')) && <Samples key={d.people.length} fresh={!d.people.length} go={() => act(api('POST', '/team/demo', { again: true }))} />}
+    {d.reports.length > 0 && <><h2>Customers who say items did not arrive</h2>{d.reports.map(r => <Report key={r.id} r={r} act={act} />)}</>}
     <h2>Shops</h2>{!d.shops.length && <p className="quiet">No shops yet.</p>}{d.shops.map(s => <Shop key={s.id} s={s} act={act} />)}
     <h2>Shopkeepers asking for a code</h2>{!d.requests.length && <p className="quiet">Nobody is waiting.</p>}
     {d.requests.length > 0 && <div className="rows">{d.requests.map(r => <div key={r.phone}><h3>{r.name}</h3><small>{r.phone}{r.invited_by && ` · invited by ${r.invited_by}`}{r.has_code ? ' · already has a code' : ''}</small><p><small>Call this number to check it is theirs before giving a code.</small></p><div className="two"><Btn kind="line" onClick={() => act(api('DELETE', `/team/requests/${r.phone}`))}>Remove</Btn><Btn onClick={() => give({ phone: r.phone })}>Give code</Btn></div></div>)}</div>}
@@ -30,6 +31,13 @@ function Samples({ fresh, go }) {
   const [sure, set] = useState(false), run = async () => { await go(); set(false); toast('Sample data is ready'); };
   return <div className="card gold"><h3>{fresh ? 'Add sample data' : 'Start again with sample data'}</h3><p><small>4 shops, 8 people, orders at every step and khata. Every number starts with 1, so nobody is real.</small></p>
     {fresh ? <Btn onClick={run}>Add sample data</Btn> : !sure ? <Btn kind="line" onClick={() => set(true)}>Start again</Btn> : <><p>This deletes every shop, order and khata now in the app, and logs everyone out.</p><Btn kind="stop" onClick={run}>Yes, delete and start again</Btn><Btn kind="line" onClick={() => set(false)}>Keep what is here</Btn></>}</div>;
+}
+function Report({ r, act }) {
+  const [sure, set] = useState(false), when = at => new Date(at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  return <div className="card gold"><h3>Order {r.id} · {rs(r.total)} · {{ cash: 'cash', upi: 'UPI', khata: 'khata' }[r.method]}</h3><p>The shop finished this order without the customer's code. The customer says the items did not arrive.</p>
+    <small>Finished {when(r.finished)} · reported {when(r.at)}</small><small>{r.fulfilment === 'pickup' ? 'Pick up from the shop' : `Home delivery: ${r.address}`}</small>
+    <div className="two"><a className="btn line" href={`tel:${r.customer_phone}`}>Call customer</a><a className="btn line" href={`tel:${r.shop_phone}`}>Call shop</a></div><small>Customer: {r.customer}, {r.customer_phone}<br />Shop: {r.shop}, {r.shop_phone}</small>
+    {!sure ? <Btn kind="line" onClick={() => set(true)}>Mark as settled</Btn> : <><p>Settled with both sides? It leaves this list, and the customer sees that the team has closed it.</p><Btn onClick={async () => { await act(api('POST', `/team/reports/${r.id}/close`)); toast('Settled'); }}>Yes, it is settled</Btn><Btn kind="line" onClick={() => set(false)}>Not yet</Btn></>}</div>;
 }
 function Shop({ s, act }) {
   const set = b => act(api('POST', `/team/shops/${s.id}`, b));
