@@ -16,7 +16,7 @@ function Team() {
   };
   return <div className="app full"><header className="top"><div><h1>Rashan-Wala team</h1></div><button className="link" onClick={async () => { await api('POST', '/logout').catch(() => {}); token.set(null); }}>Log out</button></header><main className="main"><State live={live}>{d && <>
     {code && <div className="codebox"><small>Code for {code.phone}. Shown only once.</small><b>{code.code}</b><small>Give it to this person only. Any older code has stopped working.</small></div>}
-    {!d.people.length && <div className="card gold"><h3>Start with made-up shops</h3><p><small>Adds 4 shops and 6 people with phone numbers starting with 1. Customers log in with just the phone number. For a shopkeeper, press New code beside their name.</small></p><Btn onClick={() => act(api('POST', '/team/demo'))}>Add made-up shops</Btn></div>}
+    {d.people.every(p => p.phone.startsWith('1')) && <Samples key={d.people.length} fresh={!d.people.length} go={() => act(api('POST', '/team/demo', { again: true }))} />}
     <h2>Shops</h2>{!d.shops.length && <p className="quiet">No shops yet.</p>}{d.shops.map(s => <Shop key={s.id} s={s} act={act} />)}
     <h2>Shopkeepers asking for a code</h2>{!d.requests.length && <p className="quiet">Nobody is waiting.</p>}
     {d.requests.length > 0 && <div className="rows">{d.requests.map(r => <div key={r.phone}><h3>{r.name}</h3><small>{r.phone}{r.invited_by && ` · invited by ${r.invited_by}`}{r.has_code ? ' · already has a code' : ''}</small><p><small>Call this number to check it is theirs before giving a code.</small></p><div className="two"><Btn kind="line" onClick={() => act(api('DELETE', `/team/requests/${r.phone}`))}>Remove</Btn><Btn onClick={() => give({ phone: r.phone })}>Give code</Btn></div></div>)}</div>}
@@ -25,6 +25,11 @@ function Team() {
     <h2>People</h2><div className="rows">{d.people.map(p => <div className="row" key={p.phone}><div className="grow"><h3>{p.name || p.phone}</h3><small>{[p.phone, p.first_login_at ? 'has joined' : 'not joined yet', p.invited_by && `invited by ${p.invited_by}`, p.invited > 0 && `invited ${p.invited}`].filter(Boolean).join(' · ')}</small></div><Btn kind="small" aria-label={`New code for ${p.phone}`} onClick={() => give({ phone: p.phone, name: p.name || p.phone })}>New code</Btn></div>)}</div>
     <h2>Backup</h2><div className="card"><p><small>Saves shops, items, orders and khata to a file. Login codes and people's exact locations are left out. The file has names, phone numbers and addresses, so keep it private.</small></p><Btn kind="line" onClick={save}>Download backup</Btn></div>
   </>}</State></main></div>;
+}
+function Samples({ fresh, go }) {
+  const [sure, set] = useState(false), run = async () => { await go(); set(false); toast('Sample data is ready'); };
+  return <div className="card gold"><h3>{fresh ? 'Add sample data' : 'Start again with sample data'}</h3><p><small>4 shops, 8 people, orders at every step and khata. Every number starts with 1, so nobody is real.</small></p>
+    {fresh ? <Btn onClick={run}>Add sample data</Btn> : !sure ? <Btn kind="line" onClick={() => set(true)}>Start again</Btn> : <><p>This deletes every shop, order and khata now in the app, and logs everyone out.</p><Btn kind="stop" onClick={run}>Yes, delete and start again</Btn><Btn kind="line" onClick={() => set(false)}>Keep what is here</Btn></>}</div>;
 }
 function Shop({ s, act }) {
   const set = b => act(api('POST', `/team/shops/${s.id}`, b));

@@ -23,7 +23,7 @@ Shopkeepers: Dashboard, My items, Orders and My shop, with khata opened from the
 ## Logging in during the beta
 
 - Customers look around freely and give a name and phone number right before their first order. **Nothing checks that the number is theirs**, so anyone who types it sees that customer's orders and khata. Use made-up people only, and add a real check to `/api/join` in `server/app.js` before real customers use this.
-- The shopkeeper side always needs a personal code from the team page.
+- The shopkeeper side needs the shared code in `SHOP_CODE` (in `wrangler.jsonc`; on an ordinary server, set it as an environment variable). It works with any phone number, so anyone who knows it can open any shop. Personal codes from the team page also work. Remove `SHOP_CODE` before real shopkeepers join.
 
 ## Cloudflare version
 
@@ -31,7 +31,7 @@ The same server and rules run on Cloudflare's free plan. `worker/index.js` is th
 
 - Try it on this computer: put `TEAM_CODE=choose-your-own` in a file called `.dev.vars`, then `npm run build:site` and `npm run cloud`.
 - Put it online: `npm run deploy` from the owner's own Cloudflare login, then `npx wrangler secret put TEAM_CODE`. Until that is set, nobody can open the team page.
-- First run: open `/team/`, press **Add made-up shops**, then **New code** beside a shopkeeper. Customers need no code.
+- First run: open `/team/`, press **Add sample data**. **Start again** there wipes everything and refills it, but only while every phone number starts with 1.
 - Free plan: 100,000 requests a day. Open screens check orders every 8 seconds and everything else once a minute.
 - `npm run report` works on a local database only. For the online one, load a backup first.
 

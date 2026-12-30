@@ -62,7 +62,6 @@ export default {
   'Your name and phone number': 'आपका नाम और फ़ोन नंबर',
   'The shop uses this to know whose order it is.': 'इससे दुकानदार को पता चलता है कि ऑर्डर किसका है।',
   'Ordered before? Use the same number.': 'पहले ऑर्डर कर चुके हैं? वही नंबर डालें।',
-  'Our team gives you this 6-digit code.': '6 अंकों का यह कोड हमारी टीम आपको देगी।',
   'No code? Ask for one': 'कोड नहीं है? यहाँ माँगें',
   'Ask for a code': 'कोड माँगें',
   'Request sent': 'आपकी माँग पहुँच गई',

@@ -230,3 +230,26 @@ run('beta sign-up: look freely, join with a number, but the shop side needs the 
 run('a short team code works, no team code means nobody', async () => {
   for (const [adminCode, code, s] of [['7', '7', 200], ['7', '8', 401], [undefined, '', 401]]) { const srv = await serve(openDb(':memory:'), { adminCode }); assert.equal((await srv.fetch('/api/team/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) })).status, s); srv.close(); }
 });
+
+run('one shared shopkeeper code opens any number, only on the shop side', async ({ anon }) => {
+  assert.equal((await anon('POST', '/login', { phone: '1000000001', code: 'cholesamosa' })).s, 401, 'off unless set');
+  const srv = await serve(openDb(':memory:'), { shopCode: 'cholesamosa' }), call = async (method, p, body, token = '') => { const r = await srv.fetch('/api' + p, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: body && JSON.stringify(body) }); return { s: r.status, d: await r.json() }; };
+  for (const code of ['', 'chole', 'cholesamosa1']) assert.equal((await call('POST', '/login', { phone: '1000000061', code })).s, 401);
+  const { token } = (await call('POST', '/login', { phone: '1000000061', code: ' Cholesamosa' })).d, me = (await call('GET', '/me', null, token)).d;
+  assert.deepEqual([me.by_code, me.user.name, me.shop], [true, '', null]); srv.close();
+});
+
+run('sample data adds up, moves through every step, and never wipes a real person', async ({ team, anon, as }) => {
+  assert.equal((await team('POST', '/team/demo', {})).s, 409, 'asks first'); assert.equal((await team('POST', '/team/demo', { again: true })).s, 200);
+  const cust = async p => as((await anon('POST', '/join', { name: 'x', phone: p })).d.token), rahul = await cust('1000000011'), mohan = await cust('1000000013'), t = (await team('GET', '/team')).d;
+  assert.deepEqual([t.shops.length, t.people.length], [4, 8]);
+  const shop = as((await anon('POST', '/login', { phone: '1000000001', code: (await team('POST', '/team/codes', { phone: '1000000001' })).d.code })).d.token), list = async () => (await shop('GET', '/my/orders')).d;
+  assert.deepEqual((await list()).map(o => o.status).sort(), ['approved', 'done', 'done', 'done', 'packed', 'placed', 'quoted', 'rejected']);
+  for (const o of await list()) if (o.total !== null) assert.equal(o.total, o.lines.filter(l => l.available).reduce((s, l) => s + l.qty * l.price, 0), `order ${o.id} adds up`);
+  const bill = (await rahul('GET', '/orders')).d.find(o => o.status === 'quoted'), k0 = (await rahul('GET', '/khata')).d[0]; assert.ok(k0.due > 0);
+  assert.equal((await rahul('POST', `/orders/${bill.id}/approve`, { method: 'khata', total: bill.total })).s, 200); assert.equal((await shop('POST', `/my/orders/${bill.id}/pack`)).s, 200);
+  const bag = (await mohan('GET', '/orders')).d.find(o => o.status === 'packed'); assert.match(bag.code, /^\d{4}$/); assert.equal((await shop('POST', `/my/orders/${bag.id}/handover`, { code: bag.code, method: 'khata' })).s, 200);
+  const ks = (await shop('GET', '/my/khata')).d; assert.equal(ks.filter(k => k.status === 'requested').length, 1); assert.equal(ks.flatMap(k => k.entries).filter(e => e.flag === 'open').length, 1);
+  assert.equal((await team('POST', '/team/demo', { again: true })).s, 200, 'can start again'); assert.equal((await rahul('GET', '/orders')).s, 401, 'old logins end'); assert.equal((await team('GET', '/team')).s, 200);
+  await anon('POST', '/join', { name: 'Real', phone: '9000000001' }); assert.equal((await team('POST', '/team/demo', { again: true })).s, 409); assert.equal((await team('GET', '/team')).d.shops.length, 4);
+});

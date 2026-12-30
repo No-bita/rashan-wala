@@ -4,6 +4,8 @@
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
   "send_metrics": false,
+  // One code for every shopkeeper during the beta. Change it here.
+  "vars": { "SHOP_CODE": "cholesamosa" },
   "assets": { "directory": "dist/site" },
   "durable_objects": { "bindings": [{ "name": "STORE", "class_name": "Store" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Store"] }]

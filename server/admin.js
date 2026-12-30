@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { addUser, giveCode, tx } from './db.js';
 import { dump } from './backup.js';
-import { fillDemo } from './demo-data.js';
+import { clearAll, fillDemo } from './demo-data.js';
 
 // The team page: approve shops, hand out login codes and fill in Hindi names.
 export function adminRoutes(app, { db, q, one, run, now, adminCode, guard, sessionOf, Fail, bad, text, phoneOf }) {
@@ -37,7 +37,12 @@ export function adminRoutes(app, { db, q, one, run, now, adminCode, guard, sessi
     }));
   });
   app.get('/api/team/backup', team, (_req, res) => res.json(dump(db, now())));
-  app.post('/api/team/demo', team, (_req, res) => { bad(one('SELECT 1 x FROM users'), 'There are already people in the app', 409); tx(db, () => fillDemo(db, now())); res.json({}); });
+  app.post('/api/team/demo', team, (req, res) => {
+    // Sample people all have numbers starting with 1. If anyone else is here, their orders and khata are never wiped.
+    bad(one("SELECT 1 x FROM users WHERE phone NOT LIKE '1%'"), 'Someone in the app has a real phone number, so nothing was changed', 409);
+    bad(one('SELECT 1 x FROM users') && req.body?.again !== true, 'There are already people in the app', 409);
+    tx(db, () => { clearAll(db); fillDemo(db, now(), req.body?.orders !== false); }); res.json({});
+  });
   app.delete('/api/team/requests/:phone', team, (req, res) => { run('DELETE FROM access_requests WHERE phone=?', req.params.phone); res.json({}); });
   app.post('/api/team/products/:id', team, (req, res) => { run('UPDATE products SET name_hi=? WHERE id=? AND starter=0', hindi(req.body?.name_hi, 'item name'), Number(req.params.id) || 0); res.json({}); });
 }

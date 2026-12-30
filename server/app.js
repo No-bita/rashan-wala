@@ -14,7 +14,7 @@ const MAX_MONEY = 10_000_000; // ₹1 lakh
 const money = v => int(v, 1, MAX_MONEY, 'Enter a valid amount');
 const METHODS = ['cash', 'upi', 'khata'];
 
-export function createApp(db, { adminCode, now = Date.now, dist, deliveryApp = false, behindProxy = false } = {}) {
+export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliveryApp = false, behindProxy = false } = {}) {
   const app = express();
   if (behindProxy) app.set('trust proxy', 1);
   app.use(express.json({ limit: '100kb' }));
@@ -88,8 +88,12 @@ export function createApp(db, { adminCode, now = Date.now, dist, deliveryApp = f
     res.json({ token: session(id, null) });
   });
   app.post('/api/login', (req, res) => {
-    const phone = phoneOf(req.body?.phone), u = one('SELECT * FROM users WHERE phone=?', phone);
-    guard([[`ip ${req.ip}`, 30], [`phone ${phone}`, 6]], () => codeMatches(u, req.body?.code ?? ''), 'Phone number or code is wrong');
+    const phone = phoneOf(req.body?.phone), find = () => one('SELECT * FROM users WHERE phone=?', phone), code = String(req.body?.code ?? '').trim();
+    // BETA ONLY: one code shared by all shopkeepers, for any number. Anyone who knows it can open any shop.
+    const shared = !!shopCode && code.toLowerCase() === shopCode.toLowerCase();
+    guard([[`ip ${req.ip}`, 30], [`phone ${phone}`, 6]], () => shared || codeMatches(find(), code), 'Phone number or code is wrong');
+    if (shared) addUser(db, phone, '', now());
+    const u = find();
     joined(u, req.body?.ref);
     res.json({ token: session(u.id, null, 1) });
   });

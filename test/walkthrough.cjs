@@ -5,9 +5,9 @@ const out = process.argv[2], root = path.join(__dirname, '..'), PORT = process.e
 fs.mkdirSync(out, { recursive: true });
 // With CLOUD=1 it runs the Cloudflare version in Cloudflare's local engine instead (build it first with: npm run build:site).
 const cloud = !!process.env.CLOUD, tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rw-')), quiet = '--disable-warning=ExperimentalWarning';
-const env = { ...process.env, DB_FILE: path.join(tmp, 'w.db'), PORT, TEAM_CODE: 'walkthrough-team' };
+const env = { ...process.env, DB_FILE: path.join(tmp, 'w.db'), PORT, TEAM_CODE: 'walkthrough-team', SHOP_CODE: 'cholesamosa' };
 if (cloud) fs.writeFileSync(path.join(tmp, 'vars'), 'TEAM_CODE=walkthrough-team\n');
-let codes = cloud ? {} : JSON.parse(execFileSync('node', [quiet, 'server/demo.js', '--json'], { cwd: root, env }));
+let codes = cloud ? {} : JSON.parse(execFileSync('node', [quiet, 'server/demo.js', '--json', '--no-orders'], { cwd: root, env }));
 const server = cloud ? spawn('node', ['node_modules/wrangler/bin/wrangler.js', 'dev', '--port', PORT, '--inspector-port', '9312', '--persist-to', tmp, '--env-file', path.join(tmp, 'vars'), '--show-interactive-dev-session=false'], { cwd: root, env, stdio: ['ignore', fs.openSync(path.join(tmp, 'log'), 'w'), 'inherit'] })
   : spawn('node', [quiet, 'server/index.js'], { cwd: root, env, stdio: 'ignore' });
 process.on('exit', () => server.kill());
@@ -15,7 +15,7 @@ const seed = async () => {
   for (let i = 0; ; i++) try { if ((await fetch(base + '/api/me')).ok) break; throw 0; } catch (e) { if (i > 120) throw new Error('Server did not start: ' + (cloud ? fs.readFileSync(path.join(tmp, 'log'), 'utf8') : '')); await new Promise(r => setTimeout(r, 500)); }
   if (!cloud) return;
   const post = async (p, body, token) => { const r = await fetch(base + '/api' + p, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(body) }), d = await r.json(); assert.ok(r.ok, `${p}: ${d.error}`); return d; };
-  const { token } = await post('/team/login', { code: 'walkthrough-team' }); await post('/team/demo', {}, token);
+  const { token } = await post('/team/login', { code: 'walkthrough-team' }); await post('/team/demo', { orders: false }, token);
   for (const n of ['1', '2', '3', '4', '11', '12']) { const phone = '10000000' + n.padStart(2, '0'); codes[phone] = (await post('/team/codes', { phone }, token)).code; }
 };
 (async () => {
@@ -71,7 +71,7 @@ const seed = async () => {
     await tap(s, 'पैसे मिले'); await s.getByLabel('रकम').fill('100'); await tap(s, 'सेव करें'); const left = 150 + Number(total); await s.waitForFunction(n => document.querySelector('.sum b')?.textContent.replace(/\D/g, '') === String(n), left);
     await tap(s, 'सुधारें'); await tap(s.getByRole('dialog'), 'एंट्री वापस लें'); await s.getByText('सुधार दिया गया').waitFor(); await s.waitForFunction(() => /150/.test(document.querySelector('.sum b').textContent));
     await s.goto(`${base}/#/khata`); await tap(s, 'ग्राहक जोड़ें'); await s.getByLabel('ग्राहक का नाम').fill('मोहन यादव'); await s.getByLabel('फ़ोन नंबर').fill('1000000031'); await tap(s, '₹1,000'); await tap(s, 'खाता खोलें'); await s.getByText('मोहन यादव').waitFor();
-    const a = await open('/', 'annapurna'); await start(a); await shopLogin(a, '1000000003'); await a.getByRole('button', { name: /जाँचना बाकी: 1/ }).click(); await tap(a, 'देखें: राहुल शर्मा'); await tap(a, '₹1,000'); await shot(a, 's12-open-khata'); await tap(a, 'खाता खोलें'); await a.getByText('अभी कोई एंट्री नहीं है।').waitFor();
+    const a = await open('/', 'annapurna'); await start(a); codes['1000000003'] = 'Cholesamosa '; await shopLogin(a, '1000000003'); await a.getByRole('button', { name: /जाँचना बाकी: 1/ }).click(); await tap(a, 'देखें: राहुल शर्मा'); await tap(a, '₹1,000'); await shot(a, 's12-open-khata'); await tap(a, 'खाता खोलें'); await a.getByText('अभी कोई एंट्री नहीं है।').waitFor();
     await s.goto(`${base}/#/items`); await s.getByText('कुल 51').waitFor(); await shot(s, 's05-items'); await tap(s, 'दाम बदलें: टाटा चाय 250 ग्राम'); await s.getByLabel('आपका दाम').fill('141'); await tap(s, 'सेव करें'); await s.getByText('₹141').waitFor(); await s.locator('label.tall', { has: s.getByRole('switch', { name: 'टाटा चाय 250 ग्राम' }) }).click(); await tab(s, 'मुख्य'); await s.getByRole('button', { name: /^1\s*ख़त्म सामान/ }).waitFor();
     await tap(s, 'सामान जोड़ें'); await s.getByLabel(/^आपका दाम: /).first().fill('99'); await s.getByRole('button', { name: /^जोड़ें: / }).first().click(); await s.getByText(/ जुड़ गया/).waitFor(); await shot(s, 's06-ready-list'); await tap(s, 'सूची में नहीं है? ख़ुद जोड़ें'); await s.getByLabel('नाम (हिंदी में)').fill('हरी मटर'); await s.getByLabel('किस तरह का सामान?').or(s.getByLabel('श्रेणी')).selectOption('veg'); await s.getByLabel('आपका दाम').fill('90'); await shot(s, 's07-own-item'); await tap(s, 'सेव करें'); await s.getByRole('heading', { name: 'हरी मटर' }).waitFor(); await s.getByText('कुल 53').waitFor();
     await tab(s, 'मेरी दुकान'); await shot(s, 's14-my-shop'); await tap(s, 'ग्राहक की तरह देखें'); await s.getByText('ग्राहकों को आपकी दुकान ऐसी दिखती है।').waitFor(); await shot(s, 's15-preview'); await tap(s, 'वापस'); await tap(s, 'बदलें'); await shot(s, 's16-edit'); await tap(s, 'सेव करें'); await s.getByRole('heading', { name: 'गुप्ता किराना स्टोर' }).waitFor();

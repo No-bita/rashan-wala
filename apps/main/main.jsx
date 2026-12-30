@@ -23,7 +23,7 @@ function ShopLogin() {
   if (ask) return <Ask back={() => set(false)} />;
   return <div className="start flat seller"><Top back={() => role.set(null)} title={t('Shopkeeper login')} />
     <Form label={t('Continue')} onSubmit={async f => { const r = await api('POST', '/login', { ...f, ref: invite.get().ref }); hush(); go('/'); token.set(r.token); }}>
-      <Field label={t('Phone number')} name="phone" type="tel" inputMode="numeric" maxLength={14} required className="xl" /><Field label={t('Your code')} hint={t('Our team gives you this 6-digit code.')} name="code" inputMode="numeric" maxLength={6} required className="xl" /></Form>
+      <Field label={t('Phone number')} name="phone" type="tel" inputMode="numeric" maxLength={14} required className="xl" /><Field label={t('Your code')} name="code" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={40} required className="xl" /></Form>
     <Btn kind="text" onClick={() => set(true)}>{t('No code? Ask for one')}</Btn></div>;
 }
 function Ask({ back }) {
