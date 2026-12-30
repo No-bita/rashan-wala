@@ -13,7 +13,10 @@ const OpenTag = ({ s }) => <span className={`tag ${s.is_open ? 'ok' : ''}`}>{s.i
 const CallShop = ({ s }) => <a className="btn line" href={`tel:${s.phone}`}><Phone size={20} />{t('Call the shop')}</a>;
 
 export function Customer() {
-  const route = useRoute(), guest = !token.use(), orders = useLive(guest ? null : '/orders');
+  const route = useRoute(), guest = !token.use(), [waiting, setWaiting] = useState(false);
+  // Every 8 seconds only while an order is on its way. Otherwise nothing changes except by the customer's own taps.
+  const orders = useLive(guest ? null : '/orders', waiting ? 8000 : 600_000, !waiting), busy = !!orders.data?.some(o => !OVER.includes(o.status));
+  useEffect(() => setWaiting(busy), [busy]);
   useAlert(orders.data?.filter(o => o.status === 'quoted').map(o => o.id), t('Check the final bill'));
   const [, page, id, extra] = route.split('/');
   const active = orders.data?.filter(o => !OVER.includes(o.status)).length;
@@ -42,9 +45,9 @@ export function Place({ first }) {
 }
 
 function Home() {
-  const me = useContext(Me), b = basket.use(), shops = useLive('/shops', 60000), [q, setQ] = useState(''), [found, setFound] = useState(null), s = q.trim();
+  const me = useContext(Me), b = basket.use(), shops = useLive('/shops', 60000, true), [q, setQ] = useState(''), [found, setFound] = useState(null), s = q.trim();
   useEffect(() => { shops.reload(); }, [me.user.located_at, me.user.locality]);
-  useEffect(() => { setFound(null); if (!s) return; let on = true; const i = setTimeout(() => api('GET', `/find?q=${encodeURIComponent(s.slice(0, 60))}`).then(d => on && setFound(d), e => on && toast(t(e.message), 'bad')), 300); return () => { on = false; clearTimeout(i); }; }, [s]);
+  useEffect(() => { setFound(null); if (!s) return; let on = true; const i = setTimeout(() => api('GET', `/find?q=${encodeURIComponent(s.slice(0, 60))}`).then(d => on && setFound(d), e => on && toast(t(e.message), 'bad')), 500); return () => { on = false; clearTimeout(i); }; }, [s]);
   const guest = !token.use(), home = me.localities.find(l => l.id === me.user.locality), list = shops.data || [];
   const shown = (guest ? nearest(list.map(x => ({ ...x, same: x.locality === home?.name_en })), me.user) : list).filter(x => `${x.name} ${x.name_hi} ${x.locality} ${x.locality_hi}`.toLowerCase().includes(s.toLowerCase()));
   return <><header className="top home"><button className="row" onClick={() => go('/place')}><i className="sq"><MapPin /></i><div className="grow"><small>{t('Rashan-Wala')}</small><h3>{nameOf(me.localities.find(l => l.id === me.user.locality))}</h3></div><span className="link">{t('Change')}</span></button><SearchBox q={q} set={setQ} label={t('Search shop or item')} /></header>
@@ -59,7 +62,7 @@ function Home() {
 }
 
 export function Storefront({ id, find, preview }) {
-  const live = useLive(`/shops/${id}`, 60000), b = basket.use(), [q, setQ] = useState(() => { try { return decodeURIComponent(find || ''); } catch { return ''; } }), [cat, setCat] = useState(''), [swap, setSwap] = useState(null);
+  const live = useLive(`/shops/${id}`, 60000, true), b = basket.use(), [q, setQ] = useState(() => { try { return decodeURIComponent(find || ''); } catch { return ''; } }), [cat, setCat] = useState(''), [swap, setSwap] = useState(null);
   const { shop, items = [] } = live.data || {}, here = b.shop?.id === shop?.id, lines = here ? b.lines : {}, stock = items.filter(i => i.in_stock);
   const total = stock.reduce((s, i) => s + (lines[i.id] || 0) * i.price, 0), n = here ? count(b) : 0, list = items.filter(finder(q.trim(), cat));
   const add = i => b.shop && !here ? setSwap(i) : setQty(shop, i.id, 1);
@@ -75,7 +78,7 @@ export function Storefront({ id, find, preview }) {
 }
 
 // A basket line is only charged if the shop still has it.
-const useBasketShop = id => { const live = useLive(`/shops/${id}`, 60000), b = basket.use(), items = new Map((live.data?.items || []).map(i => [i.id, i])); const lines = Object.entries(b.lines).map(([k, qty]) => ({ p: items.get(Number(k)), id: Number(k), qty })); const have = lines.filter(l => l.p?.in_stock); return { live, b, shop: live.data?.shop, lines, have, total: have.reduce((s, l) => s + l.p.price * l.qty, 0) }; };
+const useBasketShop = id => { const live = useLive(`/shops/${id}`, 60000, true), b = basket.use(), items = new Map((live.data?.items || []).map(i => [i.id, i])); const lines = Object.entries(b.lines).map(([k, qty]) => ({ p: items.get(Number(k)), id: Number(k), qty })); const have = lines.filter(l => l.p?.in_stock); return { live, b, shop: live.data?.shop, lines, have, total: have.reduce((s, l) => s + l.p.price * l.qty, 0) }; };
 
 function Basket() {
   const forShop = Number(useRoute().split('/')[2]) || null, { shop: kept } = basket.use(), id = forShop || kept?.id;
@@ -126,7 +129,8 @@ const STEPS = { placed: 1, quoted: 2, approved: 3, packed: 4, out: 4, done: 5 };
 const Track = ({ o }) => { const at = STEPS[o.status]; return <ol className="card track">{[t('Order to shop'), t('Final bill from shop'), t('Your approval'), t('Packing'), t('Items to you')].map((x, i) => <li key={x} className={i < at ? 'dn' : i === at ? 'nw' : ''} aria-current={i === at ? 'step' : undefined}><i>{i < at && <Check size={16} />}</i>{x}</li>)}</ol>; };
 
 function Order({ id, reloadAll }) {
-  const live = useLive(`/orders/${id}`), o = live.data, [method, set] = useState(null), [sure, setSure] = useState(false);
+  const [over, setOver] = useState(false), live = useLive(`/orders/${id}`, over ? 600_000 : 8000, over), o = live.data, [method, set] = useState(null), [sure, setSure] = useState(false);
+  useEffect(() => setOver(!!o && OVER.includes(o.status)), [o?.status]);
   const post = async (p, b) => { try { await api('POST', `/orders/${id}/${p}`, b); } finally { await live.reload(); reloadAll(); } };
   const k = o?.khata, quoted = o?.status === 'quoted', stop = <Btn kind="stop" onClick={() => setSure(true)}>{t('Cancel order')}</Btn>, pays = o?.method === 'khata' ? t('{p} will go to khata', { p: rs(o.total) }) : o && t('Pay {p} by {m}', { p: rs(o.total || 0), m: methodName(o.method) });
   return <><Top back="/orders" title={o ? t(STATUS(o)) : ''} sub={o && `${t('Order {n}', { n: o.id })} · ${shopName(o.shop)}`} /><main className={`main ${quoted ? 'has-foot high' : ''}`}><State live={live}>{o && <>
@@ -148,7 +152,7 @@ function Order({ id, reloadAll }) {
 }
 
 function Khata() {
-  const live = useLive('/khata'), [flag, setFlag] = useState(null), [ask, setAsk] = useState(false), ks = live.data || [];
+  const live = useLive('/khata', 60000, true), [flag, setFlag] = useState(null), [ask, setAsk] = useState(false), ks = live.data || [];
   if (flag) return <Wrong {...flag} close={() => setFlag(null)} done={live.reload} />;
   return <main className="main page"><h1>{t('My khata')}</h1><State live={live}>{!ks.length && <p className="quiet">{t('You have no khata yet. Ask a shop you know.')}</p>}
     {ks.map(k => k.status === 'requested' ? <div className="card shop" key={k.shop_id}><i className="ic lg"><Store size={28} /></i><div className="grow"><h3>{shopName(k)}</h3><small>{t('Waiting for the shop to approve')}</small></div></div> : <section key={k.shop_id}>

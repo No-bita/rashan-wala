@@ -146,7 +146,7 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
   const FROM = 'FROM shops s JOIN users u ON u.id=s.owner_id JOIN localities l ON l.id=s.locality';
   app.get('/api/shops', visitor, (req, res) => {
     const me = one('SELECT lat,lng,accuracy,locality FROM users WHERE id=?', req.uid);
-    const list = q(`SELECT ${SHOP},s.locality=? same,(SELECT COUNT(*) FROM items i WHERE i.shop_id=s.id AND i.in_stock=1) items ${FROM} WHERE s.status='approved' ORDER BY s.name`, me?.locality ?? '');
+    const list = q(`SELECT ${SHOP},s.locality=? same ${FROM} WHERE s.status='approved' ORDER BY s.name`, me?.locality ?? '');
     if (!req.uid) for (const x of list) x.phone = null;
     res.json(nearest(list, me));
   });
@@ -156,9 +156,10 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
     if (!req.uid) shop.phone = null; // Shopkeepers' numbers are only for people who have signed up.
     res.json({ shop, khata: khataFor(shop.id, req.uid), items: q(`SELECT p.*,i.price,i.in_stock FROM items i JOIN products p ON p.id=i.product_id JOIN categories c ON c.id=p.category_id WHERE i.shop_id=? ORDER BY c.sort,p.name_en,p.id`, shop.id) });
   });
+  // Looks through the shared list of products first, then only at the shops that keep a match. CROSS JOIN fixes that order.
   app.get('/api/find', visitor, (req, res) => {
     const words = text(String(req.query.q ?? ''), 60).toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6);
-    res.json(!words.length ? [] : q(`SELECT p.*,i.price,s.id shop_id,s.name,s.name_hi shop_hi FROM items i JOIN products p ON p.id=i.product_id JOIN shops s ON s.id=i.shop_id
+    res.json(!words.length ? [] : q(`SELECT p.*,i.price,s.id shop_id,s.name,s.name_hi shop_hi FROM products p CROSS JOIN items i ON i.product_id=p.id JOIN shops s ON s.id=i.shop_id
       WHERE i.in_stock=1 AND s.status='approved' AND ${words.map(() => `instr(lower(p.name_en||' '||p.name_hi),?)>0`).join(' AND ')} ORDER BY s.is_open DESC,p.name_en,p.id,s.name LIMIT 30`, ...words));
   });
   const cleanLines = v => {
@@ -168,9 +169,9 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
     return m;
   };
   app.post('/api/match', user, (req, res) => {
-    const want = cleanLines(req.body?.lines);
+    const want = cleanLines(req.body?.lines), ids = JSON.stringify([...want.keys()]);
     const out = q(`SELECT ${SHOP} ${FROM} WHERE s.status='approved'`).map(shop => {
-      const have = new Map(q('SELECT product_id,price FROM items WHERE shop_id=? AND in_stock=1', shop.id).map(i => [i.product_id, i.price]));
+      const have = new Map(q('SELECT product_id,price FROM items WHERE shop_id=? AND product_id IN (SELECT value FROM json_each(?)) AND in_stock=1', shop.id, ids).map(i => [i.product_id, i.price]));
       let total = 0; const missing = [];
       for (const [id, qty] of want) have.has(id) ? total += have.get(id) * qty : missing.push(id);
       return { shop, total, found: want.size - missing.length, missing };
@@ -188,10 +189,10 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
     event(o.id, to, actor);
   };
   // The handover code is only ever included for the customer.
-  const view = (o, who) => {
+  const view = (o, who, known) => {
     const { code, code_fails, code_locked_until, client_key, ...pub } = o;
     const c = one('SELECT name,phone FROM users WHERE id=?', o.customer_id);
-    const s = one(`SELECT ${SHOP} ${FROM} WHERE s.id=?`, o.shop_id);
+    const s = known || one(`SELECT ${SHOP} ${FROM} WHERE s.id=?`, o.shop_id);
     const v = { ...pub, customer: c, shop: s, lines: q('SELECT * FROM order_lines WHERE order_id=? ORDER BY id', o.id) };
     if (['packed', 'out'].includes(o.status)) v.khata_ok = canKhata(o, o.id);
     if (who === 'customer') {
@@ -338,7 +339,14 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
   });
   app.delete('/api/my/items/:id', owner, (req, res) => { run('DELETE FROM items WHERE id=?', myItem(req).id); active(req.shop.id, 'remove'); res.json({}); });
 
-  app.get('/api/my/orders', owner, (req, res) => res.json(q(`SELECT * FROM orders WHERE shop_id=? AND (status NOT IN ('done','cancelled','rejected') OR payment_state IN ('collected','missing') OR id IN (SELECT id FROM orders WHERE shop_id=? ${RECENT})) ORDER BY id DESC`, req.shop.id, req.shop.id).map(o => view(o, 'shop'))));
+  // Everything unfinished or unpaid, the last day (up to 100), and at least the 30 newest. Never walks through a shop's whole history.
+  app.get('/api/my/orders', owner, (req, res) => {
+    const id = req.shop.id, ids = new Set(q(`SELECT id FROM orders WHERE shop_id=? AND status IN ('placed','quoted','approved','packed','out')`, id).map(o => o.id));
+    for (const o of q(`SELECT id FROM orders WHERE shop_id=? AND payment_state IN ('collected','missing')`, id)) ids.add(o.id);
+    q(`SELECT id,created_at FROM orders WHERE shop_id=? ${RECENT}`, id).forEach((o, i) => { if (i < 30 || o.created_at > now() - 864e5) ids.add(o.id); });
+    const shop = one(`SELECT ${SHOP} ${FROM} WHERE s.id=?`, id);
+    res.json([...ids].sort((a, b) => b - a).map(i => view(one('SELECT * FROM orders WHERE id=?', i), 'shop', shop)));
+  });
   const act = (name, fn) => app.post(`/api/my/orders/:id/${name}`, owner, (req, res) => { fn(shopOrder(req.params.id, req.shop.id), req.body || {}); res.json({}); });
   act('quote', (o, b) => {
     const by = new Map((Array.isArray(b.lines) ? b.lines : []).map(l => [l?.id, l]));

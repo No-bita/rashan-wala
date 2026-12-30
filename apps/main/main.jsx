@@ -39,7 +39,7 @@ function Role() {
     <small className="cen">{t('You can switch at any time.')}</small></div>;
 }
 function Inside() {
-  const live = useLive('/me', 60000), r = role.use(), here = spot.use(), me = live.data, user = me?.user || here, ready = !!(me && r === 'buy' && user.locality);
+  const r = role.use(), live = useLive('/me', r === 'shop' ? 60000 : 600_000, r !== 'shop'), here = spot.use(), me = live.data, user = me?.user || here, ready = !!(me && r === 'buy' && user.locality);
   // A shared shop link opens that shop once the person has chosen where they are.
   useEffect(() => { const { shop, ref } = invite.get(); if (ready && shop) { invite.set({ ref }); go(`/shop/${shop}`); } }, [ready]);
   if (!me) return <State live={live} />;

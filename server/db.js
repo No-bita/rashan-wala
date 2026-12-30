@@ -38,6 +38,11 @@ export function setUp(db) {
   CREATE TABLE IF NOT EXISTS shop_activity(id INTEGER PRIMARY KEY, shop_id INTEGER NOT NULL REFERENCES shops(id), kind TEXT NOT NULL, at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS login_tries(key TEXT PRIMARY KEY, n INTEGER NOT NULL, at INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS i_orders_shop ON orders(shop_id, status);
+  CREATE INDEX IF NOT EXISTS i_orders_newest ON orders(shop_id);
+  CREATE INDEX IF NOT EXISTS i_orders_customer ON orders(customer_id);
+  CREATE INDEX IF NOT EXISTS i_orders_unsettled ON orders(shop_id) WHERE payment_state IN ('collected','missing');
+  CREATE INDEX IF NOT EXISTS i_items_product ON items(product_id);
+  CREATE INDEX IF NOT EXISTS i_referred ON users(referred_by) WHERE referred_by IS NOT NULL;
   CREATE INDEX IF NOT EXISTS i_lines ON order_lines(order_id);
   CREATE INDEX IF NOT EXISTS i_khata ON khata_entries(shop_id, customer_id);
   `);

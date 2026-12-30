@@ -253,3 +253,12 @@ run('sample data adds up, moves through every step, and never wipes a real perso
   assert.equal((await team('POST', '/team/demo', { again: true })).s, 200, 'can start again'); assert.equal((await rahul('GET', '/orders')).s, 401, 'old logins end'); assert.equal((await team('GET', '/team')).s, 200);
   await anon('POST', '/join', { name: 'Real', phone: '9000000001' }); assert.equal((await team('POST', '/team/demo', { again: true })).s, 409); assert.equal((await team('GET', '/team')).d.shops.length, 4);
 });
+
+run('a long history shortens the shop list, but never hides unfinished or unpaid orders', async ({ db, ram, asha, place, clock }) => {
+  const open = await place(asha), unpaid = await place(asha), shop = db.prepare('SELECT shop_id FROM orders WHERE id=?').get(open).shop_id;
+  db.prepare(`UPDATE orders SET status='done',payment_state='missing' WHERE id=?`).run(unpaid);
+  for (let i = 0; i < 60; i++) db.prepare(`INSERT INTO orders(client_key,shop_id,customer_id,fulfilment,address,note,status,payment_state,code,created_at,updated_at) SELECT 'old-'||?,shop_id,customer_id,'pickup','','','done','confirmed','1111',?,? FROM orders WHERE id=?`).run(i, clock.t, clock.t, open);
+  const ids = async () => (await ram('GET', '/my/orders')).d.map(o => o.id);
+  assert.equal((await ids()).length, 62, 'the last day is complete'); clock.t += 2 * 864e5; await ram('POST', '/my/open', { open: true });
+  const list = await ids(); assert.equal(list.length, 32); assert.ok(list.includes(open) && list.includes(unpaid)); assert.deepEqual(list, [...list].sort((a, b) => b - a)); assert.ok(shop);
+});

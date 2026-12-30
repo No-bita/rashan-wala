@@ -45,17 +45,32 @@ export function client(tokenStore) {
     if (!r.ok) { if (r.status === 401 && tokenStore.get()) tokenStore.set(null); throw new Error(d.error || 'Something went wrong. Try again'); }
     return d;
   };
+  // "In use" means on screen and touched in the last 3 minutes.
+  const PAUSE = 180_000, back = new Set(); let touched = Date.now();
+  const inUse = () => !document.hidden && Date.now() - touched < PAUSE;
+  const touch = () => { const slept = Date.now() - touched >= PAUSE; touched = Date.now(); if (slept) back.forEach(f => f()); };
+  for (const e of ['pointerdown', 'keydown', 'scroll']) addEventListener(e, touch, { passive: true, capture: true });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { touched = Date.now(); back.forEach(f => f()); } });
   // Re-reads every 8 seconds while the page is visible or hidden, so alerts still ring in a background tab.
-  const useLive = (path, every = 8000) => {
+  // With `idle`, it rests while nobody is using the screen, and reads again the moment they come back.
+  const useLive = (path, every = 8000, idle = false) => {
     const [s, set] = useState({ data: null, error: null });
-    const seq = useRef(0), who = tokenStore.use(), was = useRef(who);
+    const seq = useRef(0), who = tokenStore.use(), was = useRef(who), at = useRef(path), last = useRef(0);
+    at.current = path;
     const reload = useCallback(async () => {
-      if (!path) return;
-      const n = ++seq.current;
+      // The path of this moment: a button pressed before signing up must still refresh what is there after it.
+      const path = at.current; if (!path) return;
+      const n = ++seq.current; last.current = Date.now();
       try { const data = await api('GET', path); if (n === seq.current) set({ data, error: null }); }
       catch (e) { if (n === seq.current) set(p => ({ ...p, error: e.message })); }
     }, [path]);
-    useEffect(() => { set({ data: null, error: null }); reload(); const i = path && every && setInterval(reload, every); return () => { seq.current++; clearInterval(i); }; }, [reload, every]);
+    useEffect(() => { set({ data: null, error: null }); reload(); return () => { seq.current++; }; }, [reload]);
+    useEffect(() => {
+      if (!path || !every) return;
+      const i = setInterval(() => { if (!idle || inUse()) reload(); }, every), again = () => { if (Date.now() - last.current > Math.min(every, 60_000)) reload(); };
+      if (idle) back.add(again);
+      return () => { clearInterval(i); back.delete(again); };
+    }, [reload, every, idle]);
     // Signing up or logging out changes the answers, but the screen stays as it is meanwhile.
     useEffect(() => { if (was.current !== who) { was.current = who; reload(); } }, [who, reload]);
     return { ...s, reload };
