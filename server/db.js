@@ -14,7 +14,7 @@ export function setUp(db) {
     name TEXT NOT NULL, name_hi TEXT NOT NULL DEFAULT '', locality TEXT NOT NULL REFERENCES localities(id), landmark TEXT NOT NULL, landmark_hi TEXT NOT NULL DEFAULT '',
     opens TEXT NOT NULL, closes TEXT NOT NULL, lat REAL, lng REAL, status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','stopped')),
     is_open INTEGER NOT NULL DEFAULT 1, delivers INTEGER NOT NULL DEFAULT 1, delivery_code TEXT UNIQUE NOT NULL, created_at INTEGER NOT NULL);
-  CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id INTEGER REFERENCES users(id), delivery_shop_id INTEGER REFERENCES shops(id), is_admin INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id INTEGER REFERENCES users(id), delivery_shop_id INTEGER REFERENCES shops(id), is_admin INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, by_code INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE IF NOT EXISTS categories(id TEXT PRIMARY KEY, name_en TEXT NOT NULL, name_hi TEXT NOT NULL, sort INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY, category_id TEXT NOT NULL REFERENCES categories(id),
     name_en TEXT NOT NULL, name_hi TEXT NOT NULL, size TEXT NOT NULL, match_key TEXT UNIQUE NOT NULL, starter INTEGER NOT NULL DEFAULT 0);
@@ -41,6 +41,8 @@ export function setUp(db) {
   CREATE INDEX IF NOT EXISTS i_lines ON order_lines(order_id);
   CREATE INDEX IF NOT EXISTS i_khata ON khata_entries(shop_id, customer_id);
   `);
+  // Databases made before customers could sign up without a code: everyone logged in there had used one.
+  if (!db.prepare("SELECT 1 x FROM pragma_table_info('sessions') WHERE name='by_code'").get()) db.exec('ALTER TABLE sessions ADD COLUMN by_code INTEGER NOT NULL DEFAULT 0; UPDATE sessions SET by_code=1 WHERE user_id IS NOT NULL');
   const loc = db.prepare('INSERT OR IGNORE INTO localities VALUES(?,?,?,?,?)');
   localities.forEach((l, i) => loc.run(...l, i));
   const cat = db.prepare('INSERT OR IGNORE INTO categories VALUES(?,?,?,?)');

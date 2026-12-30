@@ -92,6 +92,6 @@ details.card { display:block; } .amt.paid { color:var(--ok); }
 .money.slim { width:84px; flex:none; } .money.slim input { padding-right:6px !important; min-height:46px !important; } .rows form.row { display:flex; } .check { display:grid; gap:10px; }
 .pills.wrap { flex-wrap:wrap; margin:0; padding:0; } .tick { width:26px; height:26px; border-radius:50%; border:2px solid var(--edge); display:grid; place-items:center; flex:none; } .tick.on { background:#15803d; border-color:#15803d; color:#fff; } small.row { gap:6px; }
 .buyer { --pen:#15803d; --pen-wash:#ecfdf5; --deep:#047857; } .rows .two .btn { font-size:16px; padding:8px; } .amt small { text-align:right; }
-.xl + *, .money input.xl { padding-left:34px !important; }
+.money input.xl { padding-left:34px !important; }
 @media (max-width:350px) { .money.slim { width:70px; } .rows .pack { width:44px; } .btn.small { padding:6px 10px; } }
 small.row,.card small.row { display:flex; } .btn svg { flex:none; } .rows .two { margin-top:10px; } .seller .pick label:has(:checked) { color:var(--deep); }

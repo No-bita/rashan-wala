@@ -1,7 +1,9 @@
 import { useContext, useEffect, useState } from 'react';
 import { Banknote, Check, ChevronRight, CircleCheck, ClipboardList, Clock, Globe, House, LocateFixed, MapPin, NotebookText, Phone, Plus, ReceiptText, ShieldCheck, ShoppingBasket, Smartphone, Store, UserRound, X } from 'lucide-react';
 import { Btn, Field, Form, LangPick, Pack, Sheet, State, Stepper, clock, day, far, landmarkOf, locate, mapsLink, methodName, nameOf, placeName, rs, shopName, sizeOf, t, toast, useAlert, when } from '../../shared/core.jsx';
-import { Me, STATUS, address, api, basket, clearBasket, count, editBasket, go, role, setQty, signOut, useLive, useRoute } from './session.js';
+import { Me, STATUS, address, api, basket, clearBasket, count, editBasket, go, role, setQty, signOut, spot, token, useLive, useRoute } from './session.js';
+import { nearest } from '../../shared/near.js';
+import { SignUp } from './signup.jsx';
 import { Cats, Choice, Lines, SearchBox, Tabs, Top, finder } from './parts.jsx';
 import { Entry } from './khata.jsx';
 import { Invite } from './invite.jsx';
@@ -11,7 +13,7 @@ const OpenTag = ({ s }) => <span className={`tag ${s.is_open ? 'ok' : ''}`}>{s.i
 const CallShop = ({ s }) => <a className="btn line" href={`tel:${s.phone}`}><Phone size={20} />{t('Call the shop')}</a>;
 
 export function Customer() {
-  const route = useRoute(), orders = useLive('/orders');
+  const route = useRoute(), guest = !token.use(), orders = useLive(guest ? null : '/orders');
   useAlert(orders.data?.filter(o => o.status === 'quoted').map(o => o.id), t('Check the final bill'));
   const [, page, id, extra] = route.split('/');
   const active = orders.data?.filter(o => !OVER.includes(o.status)).length;
@@ -19,29 +21,32 @@ export function Customer() {
   const full = ['shop', 'basket', 'checkout', 'place'].includes(page);
   return <div className={`app ${full ? 'full' : ''}`}>
     {page === 'shop' ? <Storefront key={id} id={id} find={extra} /> : page === 'basket' ? <Basket /> : page === 'checkout' ? <Checkout reload={orders.reload} /> : page === 'place' ? <Place /> :
-      page === 'orders' ? <Orders live={orders} /> : page === 'order' ? <Order key={id} id={id} reloadAll={orders.reload} /> : page === 'khata' ? <Khata /> : page === 'me' ? <Profile /> : <Home />}
+      guest && ['orders', 'order', 'khata', 'me'].includes(page) ? <SignUpTab page={page} /> : page === 'orders' ? <Orders live={orders} /> : page === 'order' ? <Order key={id} id={id} reloadAll={orders.reload} /> : page === 'khata' ? <Khata /> : page === 'me' ? <Profile /> : <Home />}
     {!full && <Tabs at={tab} items={[['/', House, 'Home'], ['/khata', NotebookText, 'Khata'], ['/orders', ClipboardList, 'Orders', active], ['/me', UserRound, 'Profile']]} />}
   </div>;
 }
 
+const SignUpTab = ({ page }) => <main className="main page"><h1>{page === 'khata' ? t('My khata') : page === 'me' ? t('Profile') : t('Orders')}</h1><SignUp label={t('Continue')} />{page === 'me' && <><h2>{t('Language')}</h2><LangPick /><Btn kind="sell" onClick={() => { go('/'); role.set('shop'); }}><Store size={22} />{t('Switch to shopkeeper')}</Btn></>}</main>;
+
 // Locality is one tap. The phone's current position is optional.
 export function Place({ first }) {
-  const me = useContext(Me), [pick, set] = useState(me.user.locality), saved = me.user.located_at;
+  const me = useContext(Me), guest = !token.use(), [pick, set] = useState(me.user.locality), saved = me.user.located_at;
   return <div className={first ? 'app full' : ''}><Top back={first ? () => role.set(null) : '/'} title={t('Where are you now?')} /><main className="main has-foot">
     <div className="card mint"><div className="row"><i className="ic"><LocateFixed /></i><div className="grow"><h3>{saved ? t('Location saved') : t('See the nearest shops first')}</h3><small>{saved ? when(saved) : t('This is optional.')}</small></div></div>
-      <Btn kind={saved ? 'line' : 'main'} onClick={async () => { await api('PUT', '/me/location', await locate()); await me.reload(); }}>{saved ? t('Update my location') : t('Use my current location')}</Btn>
+      <Btn kind={saved ? 'line' : 'main'} onClick={async () => { const p = await locate(); if (guest) return spot.set(s => ({ ...s, ...p, located_at: Date.now() })); await api('PUT', '/me/location', p); await me.reload(); }}>{saved ? t('Update my location') : t('Use my current location')}</Btn>
       <small>{t('Shopkeepers cannot see your exact location. When our delivery app starts, only your delivery person will.')}</small>
-      {saved && <Btn kind="stop" onClick={async () => { await api('DELETE', '/me/location'); await me.reload(); toast(t('Location deleted')); }}>{t('Delete my location')}</Btn>}</div>
+      {saved && <Btn kind="stop" onClick={async () => { if (guest) spot.set(({ locality }) => ({ locality })); else { await api('DELETE', '/me/location'); await me.reload(); } toast(t('Location deleted')); }}>{t('Delete my location')}</Btn>}</div>
     <h2>{t('Choose your locality')}</h2>
     <div className="rows" role="radiogroup" aria-label={t('Choose your locality')}>{me.localities.map(l => <label className="row radio" key={l.id}><input type="radio" name="locality" checked={pick === l.id} onChange={() => set(l.id)} /><i className="ic"><MapPin /></i><div className="grow"><h3>{nameOf(l)}</h3><small>{t('PIN')} {l.pin}</small></div>{pick === l.id && <CircleCheck className="yes" size={28} />}</label>)}</div>
-  </main><div className="foot"><Btn disabled={!pick} onClick={async () => { await api('PATCH', '/me', { locality: pick }); await me.reload(); go('/'); }}>{t('Continue')}</Btn></div></div>;
+  </main><div className="foot"><Btn disabled={!pick} onClick={async () => { if (guest) spot.set(s => ({ ...s, locality: pick })); else { await api('PATCH', '/me', { locality: pick }); await me.reload(); } go('/'); }}>{t('Continue')}</Btn></div></div>;
 }
 
 function Home() {
   const me = useContext(Me), b = basket.use(), shops = useLive('/shops', 60000), [q, setQ] = useState(''), [found, setFound] = useState(null), s = q.trim();
   useEffect(() => { shops.reload(); }, [me.user.located_at, me.user.locality]);
   useEffect(() => { setFound(null); if (!s) return; let on = true; const i = setTimeout(() => api('GET', `/find?q=${encodeURIComponent(s.slice(0, 60))}`).then(d => on && setFound(d), e => on && toast(t(e.message), 'bad')), 300); return () => { on = false; clearTimeout(i); }; }, [s]);
-  const shown = (shops.data || []).filter(x => `${x.name} ${x.name_hi} ${x.locality} ${x.locality_hi}`.toLowerCase().includes(s.toLowerCase()));
+  const guest = !token.use(), home = me.localities.find(l => l.id === me.user.locality), list = shops.data || [];
+  const shown = (guest ? nearest(list.map(x => ({ ...x, same: x.locality === home?.name_en })), me.user) : list).filter(x => `${x.name} ${x.name_hi} ${x.locality} ${x.locality_hi}`.toLowerCase().includes(s.toLowerCase()));
   return <><header className="top home"><button className="row" onClick={() => go('/place')}><i className="sq"><MapPin /></i><div className="grow"><small>{t('Rashan-Wala')}</small><h3>{nameOf(me.localities.find(l => l.id === me.user.locality))}</h3></div><span className="link">{t('Change')}</span></button><SearchBox q={q} set={setQ} label={t('Search shop or item')} /></header>
     <main className={`main ${count(b) ? 'has-dock' : ''}`}><State live={shops}>
       {s && found?.length > 0 && <><h2>{t('Items')}</h2><div className="rows">{found.map(p => <button className="row" key={`${p.shop_id}-${p.id}`} onClick={() => go(`/shop/${p.shop_id}/${encodeURIComponent(nameOf(p))}`)}><Pack p={p} /><div className="grow"><h3>{nameOf(p)}</h3><small>{sizeOf(p)} · {shopName({ name: p.name, name_hi: p.shop_hi })}</small></div><span className="amt">{rs(p.price)}</span></button>)}</div></>}
@@ -58,7 +63,7 @@ export function Storefront({ id, find, preview }) {
   const { shop, items = [] } = live.data || {}, here = b.shop?.id === shop?.id, lines = here ? b.lines : {}, stock = items.filter(i => i.in_stock);
   const total = stock.reduce((s, i) => s + (lines[i.id] || 0) * i.price, 0), n = here ? count(b) : 0, list = items.filter(finder(q.trim(), cat));
   const add = i => b.shop && !here ? setSwap(i) : setQty(shop, i.id, 1);
-  return <><Top back={preview ? '/shop' : '/'} title={shop ? shopName(shop) : ''} sub={shop && `${landmarkOf(shop)}, ${placeName(shop)}`} right={shop && <a className="icon grey" aria-label={t('Call the shop')} href={`tel:${shop.phone}`}><Phone size={22} /></a>} />
+  return <><Top back={preview ? '/shop' : '/'} title={shop ? shopName(shop) : ''} sub={shop && `${landmarkOf(shop)}, ${placeName(shop)}`} right={shop?.phone && <a className="icon grey" aria-label={t('Call the shop')} href={`tel:${shop.phone}`}><Phone size={22} /></a>} />
     <main className="main has-foot"><State live={live}>{shop && <>
       {preview && <p className="card gold">{t('This is how customers see your shop.')}</p>}<div className="tg"><OpenTag s={shop} /><span className="tag white"><Clock size={15} />{clock(shop.opens)} – {clock(shop.closes)}</span><span className="tag white">{shop.delivers ? t('Delivers home') : t('Pick up only')}</span></div>
       <SearchBox q={q} set={setQ} label={t('Search in this shop')} /><Cats cat={cat} set={setCat} only={new Set(items.map(i => i.category_id))} />
@@ -93,13 +98,19 @@ function BasketOf({ id }) {
 
 function Checkout({ reload }) { const b = basket.use(); return b.shop ? <Send id={b.shop.id} reload={reload} /> : <Basket />; }
 function Send({ id, reload }) {
-  const { live, b, shop, have } = useBasketShop(id), [how, setHow] = useState(null), home = address.get(), way = how || (shop?.delivers ? 'delivery' : 'pickup');
-  return <><Top back="/basket" title={t('How will you get it?')} sub={shop && shopName(shop)} /><main className="main"><State live={live}>{shop && <Form label={t('Send order to shop')} onSubmit={async f => {
+  const { live, b, shop, have } = useBasketShop(id), [how, setHow] = useState(null), [draft, setDraft] = useState(null), [asking, setAsking] = useState(false), home = address.get(), way = how || (shop?.delivers ? 'delivery' : 'pickup');
+  const send = async f => {
     const r = await api('POST', '/orders', { key: b.key, shopId: shop.id, lines: have.map(l => ({ productId: l.id, qty: l.qty })), extras: b.extras, askMissing: true, fulfilment: way, address: f.address, landmark: f.landmark, note: f.note });
-    if (way === 'delivery') address.set({ address: f.address, landmark: f.landmark }); go(`/order/${r.id}`); clearBasket(); reload(); }}>
+    go(`/order/${r.id}`); clearBasket(); reload();
+  };
+  if (asking) return <><Top back={() => setAsking(false)} title={t('Your name and phone number')} sub={shop && shopName(shop)} /><main className="main"><SignUp label={t('Send order to shop')} then={() => send(draft)} /></main></>;
+  return <><Top back="/basket" title={t('How will you get it?')} sub={shop && shopName(shop)} /><main className="main"><State live={live}>{shop && <Form label={token.get() ? t('Send order to shop') : t('Continue')} onSubmit={async f => {
+    if (way === 'delivery') address.set({ address: f.address, landmark: f.landmark });
+    if (token.get()) return send(f);
+    setDraft(f); setAsking(true); scrollTo(0, 0); }}>
     <Choice name={t('How will you get it?')} value={way} set={setHow} options={[{ id: 'delivery', Icon: House, label: t('Home delivery'), sub: shop.delivers ? t('The shop brings it home') : t('This shop does not deliver'), off: !shop.delivers }, { id: 'pickup', Icon: Store, label: t('Pick up'), sub: t('You collect it') }]} />
     {way === 'delivery' && <><Field label={t('Home address')} name="address" maxLength={300} required defaultValue={home.address} /><Field label={t('Landmark')} placeholder={t('Like: near Shiv Mandir')} name="landmark" maxLength={100} defaultValue={home.landmark} /></>}
-    <Field label={t('Note for the shop')} placeholder={t('Like: after 5 pm')} name="note" maxLength={300} />
+    <Field label={t('Note for the shop')} placeholder={t('Like: after 5 pm')} name="note" maxLength={300} defaultValue={draft?.note} />
     <div className="card mint"><div className="row"><i className="ic"><ReceiptText /></i><p className="grow">{t('The shop first sends a final bill. Nothing is packed until you approve it.')}</p></div></div></Form>}</State></main></>;
 }
 

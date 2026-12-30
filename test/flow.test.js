@@ -89,7 +89,7 @@ run('people cannot see or change what is not theirs', async ({ asha, imran, gupt
   assert.equal((await asha('GET', '/my/orders')).s, 403);
   assert.equal((await helper('GET', '/my/orders')).s, 401);
   assert.equal((await ram('GET', '/delivery/orders')).s, 401);
-  assert.equal((await anon('GET', '/shops')).s, 401);
+  for (const p of ['/orders', '/khata', '/my/items', '/team']) assert.equal((await anon('GET', p)).s, 401);
   const item = (await ram('GET', '/my/items')).d.items[0].id;
   assert.equal((await gupta('PATCH', `/my/items/${item}`, { price: 1 })).s, 404);
 });
@@ -207,4 +207,26 @@ run('backup keeps orders and khata, leaves out codes and exact positions', async
   const fresh = openDb(':memory:'); load(fresh, JSON.parse(raw));
   assert.deepEqual(dump(fresh, clock.t).tables, file.tables); assert.match(fresh.prepare('SELECT code FROM orders').get().code, /^\d{4}$/);
   assert.throws(() => load(fresh, file), /already has people/); assert.throws(() => load(openDb(':memory:'), {}), /not a Rashan-Wala/);
+});
+
+run('beta sign-up: look freely, join with a number, but the shop side needs the code', async ({ anon, as, asha, ram, clock, db }) => {
+  const shops = await anon('GET', '/shops'); assert.equal(shops.s, 200); assert.ok(shops.d.length === 2 && shops.d.every(s => s.phone === null), 'shop numbers hidden before sign-up');
+  assert.equal((await anon('GET', '/shops/1')).d.shop.phone, null); assert.equal((await anon('GET', '/me')).d.user, null); assert.equal((await as('made-up')('GET', '/shops')).s, 401);
+  for (const [m, p] of [['GET', '/orders'], ['GET', '/khata'], ['POST', '/orders'], ['PATCH', '/me'], ['PUT', '/me/location'], ['GET', '/my/orders']]) assert.equal((await anon(m, p, m === 'GET' ? undefined : {})).s, 401, p);
+  assert.equal((await anon('POST', '/join', { name: '', phone: '1000000041' })).s, 400); assert.equal((await anon('POST', '/join', { name: 'N', phone: '12' })).s, 400);
+  const ref = (await asha('GET', '/me')).d.user.ref_code, n = as((await anon('POST', '/join', { name: 'New', phone: '1000000041', locality: 'main-road', place: { lat: 25.5, lng: 87.5, accuracy: 10 }, ref })).d.token);
+  const me = (await n('GET', '/me')).d; assert.deepEqual([me.user.name, me.user.locality, me.by_code, me.shop], ['New', 'main-road', false, null]); assert.ok(me.user.located_at && !('lat' in me.user));
+  assert.equal((await asha('GET', '/me')).d.user.invited, 1); assert.match((await n('GET', '/shops/1')).d.shop.phone, /^1/);
+  assert.equal((await n('POST', '/orders', { key: 'j', shopId: 1, lines: [{ productId: 1, qty: 1 }], fulfilment: 'pickup' })).s, 200);
+  // Typing a shopkeeper's number does not open their shop.
+  const fake = as((await anon('POST', '/join', { name: 'Fake', phone: '1000000001' })).d.token);
+  assert.equal((await fake('GET', '/me')).d.shop, null); assert.equal((await fake('GET', '/me')).d.user.name, 'Name', 'their name is not overwritten');
+  for (const [m, p, b] of [['GET', '/my/orders'], ['GET', '/my/khata'], ['GET', '/my/items'], ['PUT', '/my/shop', {}], ['POST', '/my/items', { productId: 1, price: 1 }]]) assert.equal((await fake(m, p, b)).s, 403, p);
+  assert.equal((await n('POST', '/my/shop', {})).s, 403, 'a shop cannot be added without a code'); assert.equal((await ram('GET', '/my/orders')).s, 200);
+  for (let i = 0; i < 60; i++) await anon('POST', '/join', { name: 'x', phone: String(1000001000 + i) }); assert.equal((await anon('POST', '/join', { name: 'x', phone: '1000002000' })).s, 429); clock.t += 601_000;
+  assert.equal((await anon('POST', '/join', { name: 'x', phone: '1000002000' })).s, 200); assert.ok(db);
+});
+
+run('a short team code works, no team code means nobody', async () => {
+  for (const [adminCode, code, s] of [['7', '7', 200], ['7', '8', 401], [undefined, '', 401]]) { const srv = await serve(openDb(':memory:'), { adminCode }); assert.equal((await srv.fetch('/api/team/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) })).status, s); srv.close(); }
 });

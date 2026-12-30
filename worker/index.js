@@ -9,7 +9,7 @@ let port = 8000; // Only a label inside this process. A restarted store takes th
 export class Store extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    const adminCode = String(env.TEAM_CODE || '').length >= 8 ? String(env.TEAM_CODE) : undefined; // Without one, nobody can open the team page.
+    const adminCode = env.TEAM_CODE ? String(env.TEAM_CODE) : undefined; // Without one, nobody can open the team page.
     this.port = ++port;
     createApp(setUp(cloudDb(ctx.storage)), { adminCode, behindProxy: true }).listen(this.port);
   }

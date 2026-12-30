@@ -48,13 +48,16 @@ export function client(tokenStore) {
   // Re-reads every 8 seconds while the page is visible or hidden, so alerts still ring in a background tab.
   const useLive = (path, every = 8000) => {
     const [s, set] = useState({ data: null, error: null });
-    const seq = useRef(0);
+    const seq = useRef(0), who = tokenStore.use(), was = useRef(who);
     const reload = useCallback(async () => {
+      if (!path) return;
       const n = ++seq.current;
       try { const data = await api('GET', path); if (n === seq.current) set({ data, error: null }); }
       catch (e) { if (n === seq.current) set(p => ({ ...p, error: e.message })); }
     }, [path]);
-    useEffect(() => { set({ data: null, error: null }); reload(); const i = every && setInterval(reload, every); return () => { seq.current++; clearInterval(i); }; }, [reload, every]);
+    useEffect(() => { set({ data: null, error: null }); reload(); const i = path && every && setInterval(reload, every); return () => { seq.current++; clearInterval(i); }; }, [reload, every]);
+    // Signing up or logging out changes the answers, but the screen stays as it is meanwhile.
+    useEffect(() => { if (was.current !== who) { was.current = who; reload(); } }, [who, reload]);
     return { ...s, reload };
   };
   return { api, useLive };

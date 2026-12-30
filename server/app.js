@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { addUser, codeMatches, matchKey, tx } from './db.js';
 import { adminRoutes } from './admin.js';
+import { nearest } from '../shared/near.js';
 
 class Fail extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const bad = (cond, msg, status = 400) => { if (cond) throw new Fail(status, msg); };
@@ -44,9 +45,9 @@ export function createApp(db, { adminCode, now = Date.now, dist, deliveryApp = f
     for (const [k] of keys) run('INSERT INTO login_tries VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET n=n+1', k, now());
     if (msg) throw new Fail(401, msg);
   };
-  const session = (userId, shopId) => {
+  const session = (userId, shopId, byCode = 0) => {
     const token = crypto.randomBytes(24).toString('base64url');
-    run('INSERT INTO sessions(token,user_id,delivery_shop_id,created_at) VALUES(?,?,?,?)', token, userId, shopId, now());
+    run('INSERT INTO sessions(token,user_id,delivery_shop_id,created_at,by_code) VALUES(?,?,?,?,?)', token, userId, shopId, now(), byCode);
     return token;
   };
   const sessionOf = req => {
@@ -54,22 +55,43 @@ export function createApp(db, { adminCode, now = Date.now, dist, deliveryApp = f
     bad(!s, 'Please log in again', 401);
     return s;
   };
-  const user = (req, _r, next) => { const s = sessionOf(req); bad(!s.user_id, 'Please log in again', 401); req.uid = s.user_id; next(); };
-  const owner = (req, res, next) => user(req, res, () => {
+  const user = (req, _r, next) => { const s = sessionOf(req); bad(!s.user_id, 'Please log in again', 401); req.uid = s.user_id; req.byCode = !!s.by_code; next(); };
+  // Anyone may look at shops and prices. Without a login there is simply no person attached.
+  const visitor = (req, res, next) => { if (/^Bearer \S/.test(req.get('authorization') || '')) return user(req, res, next); req.uid = null; next(); };
+  // Customers give only a phone number in the beta, so the shopkeeper side always asks for the personal code too.
+  const keeper = (req, res, next) => user(req, res, () => { bad(!req.byCode, 'Log in as a shopkeeper first', 403); next(); });
+  const owner = (req, res, next) => keeper(req, res, () => {
     req.shop = one('SELECT * FROM shops WHERE owner_id=?', req.uid);
     bad(!req.shop, 'Set up your shop first', 403); next();
   });
   const helper = (req, _r, next) => { const s = sessionOf(req); bad(!s.delivery_shop_id, 'Please log in again', 401); req.shopId = s.delivery_shop_id; next(); };
 
   const referrer = v => one('SELECT id FROM users WHERE ref_code=?', String(v ?? '').toUpperCase())?.id ?? null;
+  const joined = (u, ref) => {
+    if (u.first_login_at) return;
+    const by = referrer(ref);
+    run('UPDATE users SET first_login_at=?,referred_by=COALESCE(referred_by,?) WHERE id=?', now(), by === u.id ? null : by, u.id);
+  };
+  // BETA ONLY: a customer gives a name and number and is in. Nothing proves the number is theirs, so anyone who
+  // types it sees that customer's orders and khata. Add a real check here before real customers use this.
+  app.post('/api/join', (req, res) => {
+    const b = req.body || {}, phone = phoneOf(b.phone), name = text(b.name, 60, 'Enter your name');
+    const locality = b.locality == null ? null : localityOf(b.locality), at = b.place ? placeOf(b.place) : null;
+    guard([[`join ${req.ip}`, 60]], () => false);
+    const id = tx(db, () => {
+      const id = addUser(db, phone, name, now()), u = one('SELECT * FROM users WHERE id=?', id);
+      if (!u.name) run('UPDATE users SET name=? WHERE id=?', name, id);
+      if (locality) run('UPDATE users SET locality=? WHERE id=?', locality, id);
+      if (at) run('UPDATE users SET lat=?,lng=?,accuracy=?,located_at=? WHERE id=?', ...at, b.place.accuracy, now(), id);
+      joined(u, b.ref); return id;
+    });
+    res.json({ token: session(id, null) });
+  });
   app.post('/api/login', (req, res) => {
     const phone = phoneOf(req.body?.phone), u = one('SELECT * FROM users WHERE phone=?', phone);
     guard([[`ip ${req.ip}`, 30], [`phone ${phone}`, 6]], () => codeMatches(u, req.body?.code ?? ''), 'Phone number or code is wrong');
-    if (!u.first_login_at) {
-      const by = referrer(req.body?.ref);
-      run('UPDATE users SET first_login_at=?,referred_by=COALESCE(referred_by,?) WHERE id=?', now(), by === u.id ? null : by, u.id);
-    }
-    res.json({ token: session(u.id, null) });
+    joined(u, req.body?.ref);
+    res.json({ token: session(u.id, null, 1) });
   });
   // Someone invited by a link asks the team for a code. The answer never says whether a number is already known.
   app.post('/api/access', (req, res) => {
@@ -84,10 +106,10 @@ export function createApp(db, { adminCode, now = Date.now, dist, deliveryApp = f
     res.json({ token: session(null, s.id) });
   });
   app.post('/api/logout', (req, res) => { run('DELETE FROM sessions WHERE token=?', sessionOf(req).token); res.json({}); });
-  app.get('/api/me', user, (req, res) => res.json({
+  app.get('/api/me', visitor, (req, res) => res.json({
     // The exact position is never sent back. Only the delivery app (v2) may read it.
-    user: one(`SELECT u.id,u.phone,u.name,u.locality,u.ref_code,u.located_at,(SELECT COUNT(*) FROM users r WHERE r.referred_by=u.id AND r.first_login_at IS NOT NULL) invited FROM users u WHERE id=?`, req.uid),
-    shop: one('SELECT id,name,name_hi,locality,landmark,landmark_hi,opens,closes,is_open,delivers,status,lat IS NOT NULL has_location FROM shops WHERE owner_id=?', req.uid) || null,
+    user: one(`SELECT u.id,u.phone,u.name,u.locality,u.ref_code,u.located_at,(SELECT COUNT(*) FROM users r WHERE r.referred_by=u.id AND r.first_login_at IS NOT NULL) invited FROM users u WHERE id=?`, req.uid) || null, by_code: !!req.byCode,
+    shop: req.byCode && one('SELECT id,name,name_hi,locality,landmark,landmark_hi,opens,closes,is_open,delivers,status,lat IS NOT NULL has_location FROM shops WHERE owner_id=?', req.uid) || null,
     categories: q('SELECT id,name_en,name_hi FROM categories ORDER BY sort'), localities: q('SELECT id,name_en,name_hi,pin FROM localities ORDER BY sort'),
   }));
   const localityOf = v => { bad(!one('SELECT 1 x FROM localities WHERE id=?', String(v)), 'Choose your locality'); return String(v); };
@@ -118,21 +140,19 @@ export function createApp(db, { adminCode, now = Date.now, dist, deliveryApp = f
   // ---- customer: browse and compare ----
   const SHOP = `s.id,s.name,s.name_hi,s.landmark,s.landmark_hi,s.opens,s.closes,s.is_open,s.delivers,s.lat,s.lng,u.phone,l.name_en locality,l.name_hi locality_hi`;
   const FROM = 'FROM shops s JOIN users u ON u.id=s.owner_id JOIN localities l ON l.id=s.locality';
-  const metres = (a, b) => { const r = x => x * Math.PI / 180, h = Math.sin(r(b.lat - a.lat) / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(r(b.lng - a.lng) / 2) ** 2; return Math.round(12742000 * Math.asin(Math.sqrt(h))); };
-  app.get('/api/shops', user, (req, res) => {
+  app.get('/api/shops', visitor, (req, res) => {
     const me = one('SELECT lat,lng,accuracy,locality FROM users WHERE id=?', req.uid);
-    const list = q(`SELECT ${SHOP},s.locality=? same,(SELECT COUNT(*) FROM items i WHERE i.shop_id=s.id AND i.in_stock=1) items ${FROM} WHERE s.status='approved' ORDER BY s.name`, me.locality ?? '');
-    // A very rough phone position would give a misleading distance, so it is ignored.
-    for (const s of list) s.distance = me.lat !== null && me.accuracy <= 1000 && s.lat !== null ? metres(me, s) : null;
-    list.sort((a, b) => b.is_open - a.is_open || (a.distance ?? Infinity) - (b.distance ?? Infinity) || b.same - a.same || 0);
-    res.json(list);
+    const list = q(`SELECT ${SHOP},s.locality=? same,(SELECT COUNT(*) FROM items i WHERE i.shop_id=s.id AND i.in_stock=1) items ${FROM} WHERE s.status='approved' ORDER BY s.name`, me?.locality ?? '');
+    if (!req.uid) for (const x of list) x.phone = null;
+    res.json(nearest(list, me));
   });
   const openShop = id => { const s = one(`SELECT * FROM shops WHERE id=? AND status='approved'`, Number(id) || 0); bad(!s, 'Shop not found', 404); return s; };
-  app.get('/api/shops/:id', user, (req, res) => {
+  app.get('/api/shops/:id', visitor, (req, res) => {
     const shop = one(`SELECT ${SHOP} ${FROM} WHERE s.id=?`, openShop(req.params.id).id);
+    if (!req.uid) shop.phone = null; // Shopkeepers' numbers are only for people who have signed up.
     res.json({ shop, khata: khataFor(shop.id, req.uid), items: q(`SELECT p.*,i.price,i.in_stock FROM items i JOIN products p ON p.id=i.product_id JOIN categories c ON c.id=p.category_id WHERE i.shop_id=? ORDER BY c.sort,p.name_en,p.id`, shop.id) });
   });
-  app.get('/api/find', user, (req, res) => {
+  app.get('/api/find', visitor, (req, res) => {
     const words = text(String(req.query.q ?? ''), 60).toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6);
     res.json(!words.length ? [] : q(`SELECT p.*,i.price,s.id shop_id,s.name,s.name_hi shop_hi FROM items i JOIN products p ON p.id=i.product_id JOIN shops s ON s.id=i.shop_id
       WHERE i.in_stock=1 AND s.status='approved' AND ${words.map(() => `instr(lower(p.name_en||' '||p.name_hi),?)>0`).join(' AND ')} ORDER BY s.is_open DESC,p.name_en,p.id,s.name LIMIT 30`, ...words));
@@ -268,7 +288,7 @@ export function createApp(db, { adminCode, now = Date.now, dist, deliveryApp = f
     const keep = (v, was, wasHi) => wasHi && v === wasHi ? was : v;
     bad(!name, 'Enter your shop name');
     return [keep(name, old?.name, old?.name_hi), DEV.test(inHi) ? inHi : hi(name, old?.name, old?.name_hi), localityOf(b?.locality), keep(landmark, old?.landmark, old?.landmark_hi), hi(landmark, old?.landmark, old?.landmark_hi), clock(b?.opens), clock(b?.closes), b?.delivers ? 1 : 0]; };
-  app.post('/api/my/shop', user, (req, res) => {
+  app.post('/api/my/shop', keeper, (req, res) => {
     bad(one('SELECT 1 x FROM shops WHERE owner_id=?', req.uid), 'You already have a shop');
     run('INSERT INTO shops(name,name_hi,locality,landmark,landmark_hi,opens,closes,delivers,owner_id,delivery_code,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)', ...shopFields(req.body), req.uid, newDeliveryCode(), now());
     res.json({});
