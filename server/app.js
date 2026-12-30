@@ -1,4 +1,5 @@
 import { indiaTime } from '../shared/hours.js';
+import { exact, matches, prepare, words as wordsOf } from '../shared/search.js';
 import express from 'express';
 import crypto from 'node:crypto';
 import path from 'node:path';
@@ -160,10 +161,12 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
     res.json({ shop, khata: khataFor(shop.id, req.uid), items: q(`SELECT p.*,i.price,i.in_stock FROM items i JOIN products p ON p.id=i.product_id JOIN categories c ON c.id=p.category_id WHERE i.shop_id=? ORDER BY c.sort,p.name_en,p.id`, shop.id) });
   });
   // Looks through the shared list of products first, then only at the shops that keep a match. CROSS JOIN fixes that order.
+  const names = new Map(), nameKey = p => { const k = `${p.name_en} ${p.name_hi}`; if (names.size > 20_000) names.clear(); if (!names.has(k)) names.set(k, prepare(k)); return names.get(k); };
   app.get('/api/find', visitor, (req, res) => {
-    const words = text(String(req.query.q ?? ''), 60).toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6);
-    res.json(!words.length ? [] : q(`SELECT p.*,i.price,s.id shop_id,s.name,s.name_hi shop_hi FROM products p CROSS JOIN items i ON i.product_id=p.id JOIN shops s ON s.id=i.shop_id
-      WHERE i.in_stock=1 AND s.status='approved' AND ${words.map(() => `instr(lower(p.name_en||' '||p.name_hi),?)>0`).join(' AND ')} ORDER BY ${OPEN()} DESC,p.name_en,p.id,s.name LIMIT 30`, ...words));
+    const words = wordsOf(text(String(req.query.q ?? ''), 60)).slice(0, 6);
+    const hits = words.length ? q('SELECT id,name_en,name_hi FROM products').filter(p => matches(nameKey(p), words)) : [], ids = l => JSON.stringify(l.map(p => p.id));
+    res.json(!hits.length ? [] : q(`SELECT p.*,i.price,s.id shop_id,s.name,s.name_hi shop_hi FROM products p CROSS JOIN items i ON i.product_id=p.id JOIN shops s ON s.id=i.shop_id
+      WHERE p.id IN (SELECT value FROM json_each(?)) AND i.in_stock=1 AND s.status='approved' ORDER BY ${OPEN()} DESC,p.id IN (SELECT value FROM json_each(?)) DESC,p.name_en,p.id,s.name LIMIT 30`, ids(hits), ids(hits.filter(p => exact(nameKey(p), words)))));
   });
   const cleanLines = v => {
     bad(!Array.isArray(v) || v.length > 100, 'Your list is empty');
@@ -359,8 +362,11 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
   act('quote', (o, b) => {
     const by = new Map((Array.isArray(b.lines) ? b.lines : []).map(l => [l?.id, l]));
     let total = 0, any = false;
-    const next = q('SELECT id FROM order_lines WHERE order_id=?', o.id).map(({ id }) => {
+    const stock = []; // items the shop also wants marked finished, or that turned out to be there after all
+    const next = q('SELECT id,product_id,available FROM order_lines WHERE order_id=?', o.id).map(({ id, product_id, available }) => {
       const l = by.get(id); bad(!l, 'Check every item first');
+      if (product_id && !l.available && l.finished === true) stock.push([0, product_id]);
+      if (product_id && l.available && !available) stock.push([1, product_id]);
       if (!l.available) return [id, null];
       const qty = int(l.qty, 1, 99, 'Enter a valid quantity'), price = money(l.price);
       any = true; total += qty * price; return [id, qty, price];
@@ -370,6 +376,7 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
     tx(db, () => {
       for (const [id, qty, price] of next) qty === null ? run('UPDATE order_lines SET available=0 WHERE id=?', id) : run('UPDATE order_lines SET qty=?,price=?,available=1 WHERE id=?', qty, price, id);
       move(o, ['placed', 'quoted'], 'quoted', 'shop', { total });
+      for (const [on, pid] of stock) if (run('UPDATE items SET in_stock=?,updated_at=? WHERE shop_id=? AND product_id=? AND in_stock<>?', on, now(), o.shop_id, pid, on).changes) active(o.shop_id, 'stock');
     });
   });
   act('reject', (o, b) => tx(db, () => move(o, ['placed'], 'rejected', 'shop', { reason: text(b.reason, 200) })));

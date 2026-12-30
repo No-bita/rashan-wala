@@ -1,3 +1,4 @@
+import { matches, prepare, words } from '../../shared/search.js';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { Banknote, Check, ChevronRight, CircleCheck, ClipboardList, Clock, Globe, House, LocateFixed, MapPin, NotebookText, Phone, Plus, ReceiptText, ShieldCheck, ShoppingBasket, Smartphone, Store, UserRound, X } from 'lucide-react';
 import { Btn, Field, Form, LangPick, Note, Pack, Sheet, State, Stepper, Sure, day, far, hoursOf, landmarkOf, locate, mapsLink, methodName, nameOf, placeName, pop, rs, shopName, sizeOf, t, toast, useAlert, usePop, when } from '../../shared/core.jsx';
@@ -50,7 +51,7 @@ function Home() {
   useEffect(() => { shops.reload(); }, [me.user.located_at, me.user.locality]);
   useEffect(() => { setFound(null); if (!s) return; let on = true; const i = setTimeout(() => api('GET', `/find?q=${encodeURIComponent(s.slice(0, 60))}`).then(d => on && setFound(d), e => on && setFound({ error: e.message })), 500); return () => { on = false; clearTimeout(i); }; }, [s]);
   const guest = !token.use(), home = me.localities.find(l => l.id === me.user.locality), at = me.user.located_at, list = shops.data || [];
-  const all = guest ? nearest(list.map(x => ({ ...x, same: x.locality === home?.name_en })), me.user) : list, match = all.filter(x => `${x.name} ${x.name_hi} ${x.locality} ${x.locality_hi}`.toLowerCase().includes(s.toLowerCase()));
+  const all = guest ? nearest(list.map(x => ({ ...x, same: x.locality === home?.name_en })), me.user) : list, match = all.filter(x => !s || matches(prepare(`${x.name} ${x.name_hi} ${x.locality} ${x.locality_hi}`), words(s)));
   // Nothing found: the way on is to open a shop, so the shops stay in reach under the message.
   const none = s && found?.length === 0 && !match.length, shown = none ? all : match;
   return <><header className="top home"><button className="row" onClick={() => go('/place')}><i className="sq"><MapPin /></i><div className="grow"><small>{t('Rashan-Wala')}</small><h3>{home ? nameOf(home) : at ? t('Your current location') : t('Choose your locality')}</h3></div>{home || at ? <span className="link">{t('Change')}</span> : <ChevronRight />}</button><SearchBox q={q} set={setQ} label={t('Search shop or item')} /></header>

@@ -278,6 +278,7 @@ export default {
   'Order {n}: the shop finished it without your code': 'ऑर्डर {n}: दुकानदार ने आपके कोड के बिना पूरा किया', 'Finished without your code': 'आपके कोड के बिना पूरा किया गया', 'Did not get your items? Call the shop.': 'सामान नहीं मिला? दुकान को कॉल करें।',
   'Open all day': 'दिन-रात खुली', 'New orders will stop at {x}': '{x} बजे से नए ऑर्डर बंद होंगे', 'Closing in {n} minutes': 'दुकान {n} मिनट में बंद होगी', 'No new orders after {x}. You can finish the orders you have.': '{x} बजे के बाद नए ऑर्डर नहीं आएँगे। जो ऑर्डर आ चुके हैं, उन्हें पूरा कर सकते हैं।',
   'It opens by itself at {x}': '{x} बजे अपने आप खुलेगी', 'Change hours': 'समय बदलें', 'No new orders come outside these hours. The same time in both means open all day.': 'इस समय के बाहर नए ऑर्डर नहीं आएँगे। दोनों जगह एक ही समय का मतलब है दिन-रात खुली।',
+  'Order {n}: packed': 'ऑर्डर {n}: पैक हो गया', 'Mark finished in my shop too': 'मेरी दुकान में भी ख़त्म दिखाएँ', 'Remove {x}?': '{x} हटाएँ?', 'Yes, remove it': 'हाँ, हटाएँ', 'If it is only finished for now, use the switch in the list instead.': 'अगर सामान बस अभी ख़त्म है, तो सूची में बटन से ख़त्म दिखाएँ।',
   'Try again': 'फिर कोशिश करें',
   'Log out?': 'लॉग आउट करें?', 'Yes, log out': 'हाँ, लॉग आउट करें', 'The items in your basket will be removed.': 'आपकी टोकरी का सामान हट जाएगा।',
   'Stop this khata?': 'यह खाता रोकें?', 'Yes, stop it': 'हाँ, रोकें', 'What is due stays. New udhar cannot be added.': 'बाकी रकम बनी रहेगी। नया उधार नहीं जुड़ेगा।',

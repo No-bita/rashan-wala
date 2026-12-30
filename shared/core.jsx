@@ -93,11 +93,12 @@ export function Toaster() {
   useEffect(() => { const f = () => set(x => x && Date.now() - x.at > 400 ? null : x); addEventListener('hashchange', f); return () => removeEventListener('hashchange', f); }, []);
   return <div ref={ref} popover="manual" className="toasts" role="status">{m && <div key={m.id} className={`toast ${m.kind}`}>{m.kind === 'bad' ? <TriangleAlert /> : m.kind === 'alert' ? <BellRing /> : <CircleCheck />}{m.msg}</div>}</div>;
 }
-let audio;
+let audio, rang = 0;
 // Phones only allow sound after a tap, so the first tap anywhere unlocks it.
 addEventListener('pointerdown', () => { try { audio ||= new AudioContext(); audio.resume(); } catch { /* no sound on this device */ } });
 export function ring() {
-  if (!audio) return;
+  if (!audio || Date.now() - rang < 1500) return;
+  rang = Date.now();
   [0, 0.18, 0.5, 0.68].forEach((at, i) => {
     const o = audio.createOscillator(), g = audio.createGain(), s = audio.currentTime + at;
     o.frequency.value = i % 2 ? 1175 : 880; g.gain.setValueAtTime(0.25, s); g.gain.exponentialRampToValueAtTime(0.001, s + 0.16);

@@ -52,4 +52,6 @@ To add another category, extend `server/catalog.js`. Orders and khata do not dep
 
 `node test/closing.cjs <folder for pictures>` checks closing time, wrong codes and finishing without a code.
 
+`node test/busy.cjs <folder for pictures>` checks a busy counter: repeating bell, order of orders, double taps, kept bills, search.
+
 Check the APK with `node test/phone.cjs <folder for pictures>`.

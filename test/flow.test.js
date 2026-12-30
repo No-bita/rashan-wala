@@ -1,3 +1,4 @@
+import { matches, prepare, words } from '../shared/search.js';
 import { minutesLeft } from '../shared/hours.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -119,6 +120,21 @@ run('wrong codes say how many tries are left, and the shop can finish without th
   assert.equal((await helper('POST', `/delivery/orders/${id}/handover`, { method: 'cash', noCode: true })).s, 429, 'only the shop itself');
   assert.equal((await give({ noCode: true })).s, 200); const o = (await asha('GET', `/orders/${id}`)).d; assert.deepEqual([o.status, o.no_code, o.payment_state], ['done', 1, 'confirmed']); assert.equal((await ram('GET', '/my/orders')).d.find(x => x.id === id).no_code, 1);
   const b = await place(); await ready(b, 'cash'); const c = (await asha('GET', `/orders/${b}`)).d.code; await ram('POST', `/my/orders/${b}/handover`, { method: 'cash', code: c }); assert.equal((await asha('GET', `/orders/${b}`)).d.no_code, 0);
+});
+
+test('search finds items by how they sound, in Hindi or Roman letters', () => {
+  const find = (q, name) => matches(prepare(name), words(q));
+  for (const [q, name] of [['namak', 'टाटा नमक'], ['cheeni', 'चीनी'], ['chini', 'चीनी'], ['मूँग', 'मूंग दाल'], ['moong dal', 'मूंग दाल'], ['chawal', 'बासमती चावल'], ['aata', 'खुला गेहूं आटा'], ['atta', 'खुला गेहूं आटा'], ['doodh', 'दूध का पैकेट'], ['dahi', 'दही'], ['gur', 'गुड़'], ['gud', 'गुड़'], ['mirchi', 'लाल मिर्च'], ['pyaj', 'प्याज़'], ['chai', 'टाटा चाय'], ['chana', 'चना दाल'], ['1 kg', 'Salt 1 kg'], ['घि', 'अमूल घी']]) assert.ok(find(q, name), `${q} finds ${name}`);
+  for (const [q, name] of [['namak', 'चीनी'], ['cheeni', 'टाटा नमक'], ['doodh', 'दाल'], ['tel', 'टाटा नमक'], ['xyz', 'चीनी'], ['namak chini', 'टाटा नमक']]) assert.ok(!find(q, name), `${q} does not find ${name}`);
+});
+
+run('an item finished on a bill can be marked finished in the shop too, and comes back if the bill is corrected', async ({ asha, ram, gupta, place }) => {
+  const id = await place({ lines: [{ productId: 1, qty: 1 }, { productId: 2, qty: 1 }] }), stock = async who => (await who('GET', '/my/items')).d.items.find(i => i.product_id === 1).in_stock;
+  const o = (await ram('GET', '/my/orders')).d[0], send = first => ram('POST', `/my/orders/${id}/quote`, { lines: o.lines.map((l, i) => ({ id: l.id, qty: 1, price: 1000, available: true, ...(i === 0 && first) })) });
+  await send({ available: false }); assert.equal(await stock(ram), 1, 'only if the shop says so');
+  await send({ available: false, finished: true }); assert.equal(await stock(ram), 0); assert.equal(await stock(gupta), 1, 'other shops keep it');
+  assert.equal((await asha('GET', `/find?q=${encodeURIComponent((await ram('GET', '/my/items')).d.items[0].name_en.split(' ')[0])}`)).d.some(x => x.shop_id === 1 && x.id === 1), false);
+  await send({}); assert.equal(await stock(ram), 1);
 });
 
 run('people cannot see or change what is not theirs', async ({ asha, imran, gupta, ram, helper, anon, place }) => {
