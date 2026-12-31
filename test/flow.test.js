@@ -169,6 +169,15 @@ run('a shopkeeper with alerts on is told about orders, and only that shop', asyn
   await on(ram, `${fcm}-gone`); await place(); await wait(5); for (let i = 0; i < 50 && db.prepare('SELECT COUNT(*) n FROM push_phones').get().n; i++) await new Promise(r => setTimeout(r, 10)); assert.equal(db.prepare('SELECT COUNT(*) n FROM push_phones').get().n, 0, 'a phone that is gone is forgotten');
 });
 
+run('an alert says the order number and item count, never who ordered', async ({ sent, asha, ram, place }) => {
+  const E = { name: 'ECDH', namedCurve: 'P-256' }, me = await crypto.subtle.generateKey(E, true, ['deriveBits']), mine = new Uint8Array(await crypto.subtle.exportKey('raw', me.publicKey)), auth = crypto.getRandomValues(new Uint8Array(16)), enc = new TextEncoder();
+  await ram('POST', '/my/alerts', { phone: { endpoint: 'https://fcm.googleapis.com/fcm/send/ram', keys: { p256dh: to64(mine), auth: to64(auth) } }, site: 'https://app.example' }); const id = await place(); for (let i = 0; i < 100 && !sent.length; i++) await new Promise(r => setTimeout(r, 10));
+  const b = sent[0].body, salt = b.slice(0, 16), theirs = b.slice(21, 86), kdf = async (salt, key, info, n) => new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, await crypto.subtle.importKey('raw', key, 'HKDF', false, ['deriveBits']), n * 8));
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: await crypto.subtle.importKey('raw', theirs, E, false, []) }, me.privateKey, 256)), ikm = await kdf(auth, shared, new Uint8Array([...enc.encode('WebPush: info\0'), ...mine, ...theirs]), 32);
+  const key = await crypto.subtle.importKey('raw', await kdf(salt, ikm, enc.encode('Content-Encoding: aes128gcm\0'), 16), 'AES-GCM', false, ['decrypt']), plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: await kdf(salt, ikm, enc.encode('Content-Encoding: nonce\0'), 12) }, key, b.slice(86)));
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(plain.slice(0, -1))), { title: 'नया ऑर्डर आया है', body: `ऑर्डर ${id} · 1 सामान`, url: `/now/${id}`, tag: `order-${id}` });
+});
+
 run('people cannot see or change what is not theirs', async ({ asha, imran, gupta, ram, helper, anon, place }) => {
   const id = await place();
   assert.equal((await imran('GET', `/orders/${id}`)).s, 404);

@@ -22,7 +22,7 @@ const call = async (method, p, body, token = '') => { const r = await fetch(`${b
   await tap('सूचना चालू करें'); await s.getByText('अब फ़ोन लॉक करें').waitFor(); await s.getByText('ऐप बंद हो, तब भी').waitFor({ state: 'detached' });
   const one = await order(asha, [{ productId: items[0].product_id ?? items[0].id, qty: 2 }, { productId: items[1].product_id ?? items[1].id, qty: 1 }]), two = await order(ravi, [{ productId: items[2].product_id ?? items[2].id, qty: 1 }]);
   const cdp = await ctx.newCDPSession(s); let reg; cdp.on('ServiceWorker.workerRegistrationUpdated', e => { reg ||= e.registrations[0]?.registrationId; }); await cdp.send('ServiceWorker.enable'); for (let i = 0; i < 40 && !reg; i++) await s.waitForTimeout(50);
-  await cdp.send('ServiceWorker.deliverPushMessage', { origin: base, registrationId: reg, data: JSON.stringify({ title: 'नया ऑर्डर आया है', body: 'गीता देवी', url: `/now/${two}`, tag: 'order-x' }) });
+  await cdp.send('ServiceWorker.deliverPushMessage', { origin: base, registrationId: reg, data: JSON.stringify({ title: 'नया ऑर्डर आया है', body: 'ऑर्डर 2 · 1 सामान', url: `/now/${two}`, tag: 'order-x' }) });
   let shown = []; for (let i = 0; i < 40 && !shown.length; i++) { await s.waitForTimeout(50); shown = await s.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map(x => [x.title, x.data.url, x.requireInteraction])); }
   assert.deepEqual(shown, [['नया ऑर्डर आया है', `/now/${two}`, true]]);
   // Shortest path: bill, pack, code. A double tap must not send the next customer's bill.

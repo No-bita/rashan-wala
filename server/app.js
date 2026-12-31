@@ -159,9 +159,10 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
       await Promise.all(phones.map(async p => { try { const r = await send(p.endpoint, await request(p, make(p.lang === 'hi'), k, p.site, now())); if ([404, 410].includes(r.status)) run('DELETE FROM push_phones WHERE endpoint=?', p.endpoint); } catch { /* the app itself still shows it */ } }));
     })().catch(() => {}));
   };
+  // Anyone can read a locked phone's screen, so an alert never names the customer.
   const alertShop = (o, hiTitle, enTitle) => {
-    const { owner_id } = one('SELECT owner_id FROM shops WHERE id=?', o.shop_id), { name } = one('SELECT name FROM users WHERE id=?', o.customer_id), { n } = one('SELECT COUNT(*) n FROM order_lines WHERE order_id=?', o.id);
-    alertUser(owner_id, inHi => ({ title: inHi ? hiTitle : enTitle, body: [name, inHi ? `${n} सामान` : `${n} items`, inHi ? `ऑर्डर ${o.id}` : `Order ${o.id}`].filter(Boolean).join(' · '), url: `${/^(New|Bill)/.test(enTitle) ? '/now' : '/order'}/${o.id}`, tag: `order-${o.id}` }));
+    const { owner_id } = one('SELECT owner_id FROM shops WHERE id=?', o.shop_id), { n } = one('SELECT COUNT(*) n FROM order_lines WHERE order_id=?', o.id);
+    alertUser(owner_id, inHi => ({ title: inHi ? hiTitle : enTitle, body: inHi ? `ऑर्डर ${o.id} · ${n} सामान` : `Order ${o.id} · ${n} items`, url: `${/^(New|Bill)/.test(enTitle) ? '/now' : '/order'}/${o.id}`, tag: `order-${o.id}` }));
   };
   app.get('/api/my/alerts', keeper, async (_req, res) => { res.json({ key: (await keys()).public }); });
   app.post('/api/my/alerts', keeper, (req, res) => {
