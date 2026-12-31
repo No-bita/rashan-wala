@@ -8,6 +8,7 @@ import { Cats, Choice, Lines, SearchBox, Tabs, Top, finder } from './parts.jsx';
 import { Storefront } from './customer.jsx';
 import { shareShop } from './invite.jsx';
 import { Entry } from './khata.jsx';
+import { alertsOff, alertsOn, canAlert, useAlertsOn } from './alerts.js';
 
 const rupees = v => { const p = toPaise(v); if (!(p > 0)) throw new Error('Enter a valid amount'); return p; };
 const place = me => nameOf(me.localities.find(l => l.id === me.shop.locality));
@@ -33,13 +34,13 @@ export function Register({ reload }) {
 // The shop always gives a reason when it cancels, a customer never does.
 const byCustomer = o => o.status === 'cancelled' && !o.reason;
 export function Shop() {
-  const route = useRoute(), orders = useLive('/my/orders'), khata = useLive('/my/khata', 60000), items = useLive('/my/items', 60000);
+  const alerts = useAlertsOn(), route = useRoute(), orders = useLive('/my/orders'), khata = useLive('/my/khata', 60000), items = useLive('/my/items', 60000);
   // Khata refreshes once a minute, and straight away when a khata or handover screen opens.
   useEffect(() => { if (/^\/khata|\/hand$/.test(route)) khata.reload(); }, [route]);
   // Half an hour before closing the shop is told once, on whichever screen it is.
   // A new order keeps ringing every 20 seconds until it is opened, or the order list is.
   const opened = useRef(new Set()), [, setBell] = useState(0), unseen = orders.data?.filter(o => o.status === 'placed' && !opened.current.has(o.id)).length || 0;
-  useEffect(() => { const [, p, n] = route.split('/'), all = orders.data || []; for (const o of all) if (p === 'orders' || (p === 'order' && o.id === Number(n))) opened.current.add(o.id); setBell(x => x + 1); }, [route, !orders.data]);
+  useEffect(() => { const [, p, n] = route.split('/'), all = orders.data || []; for (const o of all) if (p === 'orders' || (['order', 'now'].includes(p) && o.id === Number(n))) opened.current.add(o.id); setBell(x => x + 1); }, [route, !orders.data]);
   useEffect(() => { if (!unseen) return; ring(); const i = setInterval(ring, 20_000); return () => clearInterval(i); }, [unseen > 0]);
   const { shop } = useContext(Me), [now, tick] = useState(Date.now); useEffect(() => { const i = setInterval(() => tick(Date.now()), 20_000); return () => clearInterval(i); }, []);
   const left = minutesLeft(shop.opens, shop.closes, now), soon = shop.status === 'approved' && !!shop.is_open && left > 0 && left <= 30;
@@ -56,24 +57,59 @@ export function Shop() {
       : page === 'orders' ? <Orders live={orders} />
       : page === 'order' ? <State live={orders}>{!order ? <Gone /> : act === 'check' && ['placed', 'quoted'].includes(order.status) ? <Quote key={id} o={order} reload={() => { items.reload(); return orders.reload(); }} /> : act === 'hand' && ['packed', 'out'].includes(order.status) ? <Hand key={id} o={order} khata={khata.data?.find(x => x.customer_id === order.customer_id)} reload={() => { orders.reload(); khata.reload(); }} /> : <Details o={order} reload={orders.reload} />}</State>
       : page === 'khata' ? id === 'new' ? <AddCustomer reload={khata.reload} /> : id ? <State live={khata}>{!k ? <Gone /> : k.status === 'requested' || act === 'limit' ? <Limit key={id} k={k} reload={khata.reload} /> : <OneKhata key={id} k={k} reload={khata.reload} />}</State> : <Khata live={khata} />
-      : page === 'shop' ? id === 'edit' ? <Edit /> : id === 'preview' ? <Preview /> : <MyShop /> : <Dashboard left={left} soon={soon} orders={orders} khata={khata} items={items} />}
+      : page === 'shop' ? id === 'edit' ? <Edit /> : id === 'preview' ? <Preview /> : <MyShop alerts={alerts} /> : <Dashboard focus={page === 'now' ? Number(id) : null} alerts={alerts} left={left} soon={soon} orders={orders} khata={khata} items={items} />}
     {!full && <Tabs at={tab} items={[['/', LayoutDashboard, 'Dashboard'], ['/items', Package, 'My items'], ['/orders', ClipboardList, 'Orders', needs], ['/shop', Settings, 'My shop']]} />}</div>;
 }
 const Gone = () => <><Top back="/" title={t('Not found')} /><main className="main"><p className="quiet">{t('Not found')}</p></main></>;
 
 // ---- S3, S4: waiting for our visit, then the dashboard ----
-function Dashboard({ orders, khata, items, left, soon }) {
-  const me = useContext(Me), { shop } = me, os = orders.data || [], fresh = os.filter(o => o.status === 'placed').reverse(), pack = os.filter(o => o.status === 'approved').reverse(), ks = khata.data || [], today = new Date().toDateString();
+// The next order, complete enough to act on without opening it. It stays until it is dealt with, even if others arrive.
+function Work({ os, items, focus, reload }) {
+  const held = useRef(null), [, again] = useState(0), [rest, setRest] = useState(true), todo = os.filter(o => ['placed', 'approved'].includes(o.status)).sort((a, b) => (a.status === 'approved') - (b.status === 'approved') || a.id - b.id);
+  const wanted = useRef(null); if (wanted.current !== focus) { wanted.current = focus; if (focus) held.current = focus; }
+  // Cancelled while it was on this screen: say so until the shopkeeper has seen it.
+  const off = os.find(x => x.id === held.current && byCustomer(x)), o = off || todo.find(x => x.id === held.current) || todo[0], at = o && `${o.id} ${o.status}`; held.current = o?.id;
+  // Buttons rest for a moment when another order takes this place, so a second tap never lands on it.
+  useEffect(() => { setRest(true); const i = setTimeout(() => setRest(false), 1000); return () => clearTimeout(i); }, [at]);
+  const ready = os.filter(x => x.status === 'packed').sort((a, b) => a.id - b.id), more = todo.length - 1;
+  // One tap is offered only when nothing needs a look: every price known, nothing marked finished, no half-made bill.
+  const finished = new Set(items?.filter(i => !i.in_stock).map(i => i.product_id)), plain = o && items && !bills.get()[o.id] && o.lines.every(l => l.price > 0 && !finished.has(l.product_id)), sum = plain && o.lines.reduce((n, l) => n + l.price * l.qty, 0);
+  const go1 = (path, body, said) => async () => { try { await post(o, path, body); toast(said); } finally { await reload(); } };
+  if (off) return <section className="card gold work" key={at}><h2>{off.customer.name} · {t('Order {n}', { n: off.id })}</h2><h3>{t('The customer cancelled this order. Do not give the items.')}</h3><Btn onClick={() => { held.current = null; again(x => x + 1); }}>{t('OK')}</Btn></section>;
+  return <>{o && <section className="card gold work" key={at}><div className="row"><i className="ic o">{o.status === 'placed' ? <BellRing /> : <Package />}</i><h2 className="grow">{t(o.status === 'placed' ? 'New orders: {n}' : 'Orders to pack: {n}', { n: todo.filter(x => x.status === o.status).length })}</h2><Call phone={o.customer.phone} /></div>
+      <div><h3>{o.customer.name}</h3><small>{[t('Order {n}', { n: o.id }), o.fulfilment === 'pickup' ? t('Pick up') : t('Home delivery'), when(o.created_at)].join(' · ')}</small>{o.address && <p>{o.address}{o.landmark && `, ${o.landmark}`}</p>}{o.note && <p><b>{t('Customer note')}:</b> {o.note}</p>}</div>
+      <Lines o={o} />{o.status === 'approved' ? <Btn disabled={rest} onClick={go1('pack', undefined, t('Order {n}: packed', { n: o.id }))}>{t('Mark packed')}</Btn>
+        : plain ? <><Btn disabled={rest} onClick={go1('quote', { lines: o.lines.map(l => ({ id: l.id, available: true, finished: false, qty: l.qty, price: l.price })) }, t('Bill sent'))}>{t('All available, send bill of {p}', { p: rs(sum) })}</Btn><Btn kind="line" disabled={rest} onClick={() => go(`/order/${o.id}/check`)}>{t('Something is different')}</Btn></>
+        : <Btn disabled={rest} onClick={() => go(`/order/${o.id}/check`)}>{t('Check items and prices')}</Btn>}
+      {more > 0 && <Btn kind="text" onClick={() => go('/orders')}>{t('{n} more waiting', { n: more })}</Btn>}</section>}
+    {ready.length > 0 && <section className="group"><h2>{t('Ready to hand over')}</h2>{ready.slice(0, 3).map(x => <Ready key={x.id} o={x} reload={reload} />)}{ready.length > 3 && <Btn kind="text" onClick={() => go('/orders')}>{t('See all: {n}', { n: ready.length })}</Btn>}</section>}</>;
+}
+// The fourth digit completes the order with the payment the customer chose. Anything else is on the full screen.
+function Ready({ o, reload }) {
+  const [code, set] = useState(''), [busy, setBusy] = useState(false), box = useRef(), quick = o.method !== 'khata' || o.khata_ok;
+  const type = async v => {
+    v = v.replace(/\D/g, '').slice(0, 4); set(v); if (v.length < 4 || busy) return;
+    setBusy(true); try { await post(o, 'handover', { code: v, method: o.method }); box.current?.blur(); toast(t('Order completed')); } catch (e) { set(''); toast(t(e.message), 'bad'); } finally { setBusy(false); await reload(); }
+  };
+  return <div className="card ready"><div className="row"><div className="grow"><h3>{o.customer.name}</h3><small>{t('Order {n}', { n: o.id })} · {o.fulfilment === 'pickup' ? t('Pick up') : t('Home delivery')}</small></div><Call phone={o.customer.phone} /></div>
+    {quick ? <><p>{o.method === 'khata' ? t('{p} will go to khata. Then enter the code.', { p: rs(o.total) }) : t('First take {p} by {m}. Then enter the code.', { p: rs(o.total), m: methodName(o.method) })}</p><input ref={box} className="code" inputMode="numeric" autoComplete="off" maxLength={4} aria-label={`${t('Customer code')}: ${o.customer.name}`} placeholder="••••" value={code} readOnly={busy} onChange={e => type(e.target.value)} /><Btn kind="text" onClick={() => go(`/order/${o.id}/hand`)}>{t('Different payment, or no code')}</Btn></>
+      : <Btn kind="line" onClick={() => go(`/order/${o.id}/hand`)}>{t('Hand over')}</Btn>}</div>;
+}
+const turnOn = look => async () => { try { await alertsOn(); toast(t('Lock the phone now. A test alert comes in a few seconds')); } finally { await look(); } };
+function Dashboard({ orders, khata, items, left, soon, focus, alerts: [on, look] }) {
+  const me = useContext(Me), { shop } = me, os = orders.data || [], ks = khata.data || [], today = new Date().toDateString();
   const asks = ks.filter(k => k.status === 'requested' || k.entries.some(e => e.flag === 'open')).length;
   const Go = ({ Icon, to, children }) => <button className="row" onClick={() => go(to)}><i className="ic o"><Icon /></i><h3 className="grow">{children}</h3><ChevronRight /></button>;
   if (shop.status === 'pending') return <main className="main page"><div className="card cen"><i className="big o"><Store size={40} /></i><h1>{t('Your shop is added')}</h1><p>{t('Our team will visit and check your shop. After that, customers can see it.')}</p></div>
     <h2>{t('Do this until then')}</h2><div className="rows"><Go Icon={Package} to="/items/add">{t('Add your items')}</Go><Go Icon={NotebookText} to="/khata">{t('Start customer khata')}</Go></div><small>{t('You do not need to give any documents.')}</small></main>;
   return <main className="main page"><div><h1>{shopName(shop)}</h1><small>{place(me)}</small></div>
     {shop.status === 'stopped' && <div className="card gold"><h3>{t('Customers cannot see your shop right now')}</h3><p>{t('Please talk to the Rashan-Wala team.')}</p></div>}
+    {orders.data && <Work os={os} items={items.data?.items} focus={focus} reload={() => { khata.reload(); return orders.reload(); }} />}
+    {canAlert && on === false && <div className="card"><div className="row"><i className="ic o"><BellRing /></i><div className="grow"><h3>{t('Hear orders when the app is closed')}</h3><small>{t('Your phone will show an alert for each new order.')}</small></div></div><Btn kind="line" onClick={turnOn(look)}>{t('Turn on alerts')}</Btn></div>}
+    {!canAlert && <small>{t('Keep this page open to hear new orders.')}</small>}
     <div className={`card ${shop.is_open && left > 0 ? 'live' : ''}`}><Switch on={shop.is_open} set={async v => { await api('POST', '/my/open', { open: v }); await me.reload(); }} label={v => <><b className="h2">{v && left > 0 ? t('Shop is open') : t('Shop is closed')}</b><small>{!v ? t('Customers cannot order now') : left > 0 ? t('Customers can order') : t('It opens by itself at {x}', { x: clock(shop.opens) })}</small></>} />{!left && <Btn kind="line" onClick={() => go('/shop/edit')}><Clock size={18} />{t('Change hours')}</Btn>}</div>
     {soon && <div className="card gold"><h3>{t('Closing in {n} minutes', { n: left })}</h3><p>{t('No new orders after {x}. You can finish the orders you have.', { x: clock(shop.closes) })}</p><Btn kind="line" onClick={() => go('/shop/edit')}><Clock size={18} />{t('Change hours')}</Btn></div>}
-    <State live={orders}>{fresh.length > 0 ? <button className="card shop gold" onClick={() => go(fresh.length === 1 ? `/order/${fresh[0].id}/check` : '/orders')}><i className="ic lg o"><BellRing size={28} /></i><div className="grow"><h2>{t('New orders: {n}', { n: fresh.length })}</h2><small>{fresh.map(o => o.customer.name).slice(0, 3).join(', ')}</small></div><ChevronRight /></button> : <small>{t('Keep this page open to hear new orders.')}</small>}
-      {pack.length > 0 && <button className="card shop gold" onClick={() => go(pack.length === 1 ? `/order/${pack[0].id}` : '/orders')}><i className="ic lg o"><Package size={28} /></i><div className="grow"><h2>{t('Orders to pack: {n}', { n: pack.length })}</h2><small>{pack.map(o => o.customer.name).slice(0, 3).join(', ')}</small></div><ChevronRight /></button>}
+    <State live={orders}>
       <button className="khata" onClick={() => go('/khata')}><NotebookText size={34} /><div className="grow"><h2>{t('Udhar khata')}</h2><p>{asks ? t('To check: {n}', { n: asks }) : t('Total to collect')}</p></div><b>{khata.data ? rs(total(ks)) : ''}</b></button>
       <div className="two"><button className="card cen num" onClick={() => go('/orders')}><b>{os.filter(o => new Date(o.created_at).toDateString() === today).length}</b><small>{t("Today's orders")}</small></button><button className="card cen num out" onClick={() => go('/items')}><b>{items.data ? items.data.items.filter(i => !i.in_stock).length : '–'}</b><small>{t('Finished items')}</small></button></div></State>
     <div className="two"><Btn onClick={() => go('/items/add')}><Plus size={20} />{t('Add items')}</Btn>{shop.status === 'approved' && <Btn kind="line" onClick={() => shareShop(me)}><Share2 size={20} />{t('Share shop')}</Btn>}</div></main>;
@@ -191,13 +227,14 @@ function OneKhata({ k, reload }) {
 }
 
 // ---- My shop ----
-function MyShop() {
+function MyShop({ alerts: [on, look] }) {
   const me = useContext(Me), { shop } = me, ok = shop.status === 'approved', Row = ({ on, children }) => <div className="row"><i className={`tick ${on ? 'on' : ''}`}>{on ? <Check size={16} /> : null}</i><span className="grow">{children}</span></div>;
   return <main className="main page"><h1>{t('My shop')}</h1><div className="card"><div className="row"><div className="grow"><h2>{shopName(shop)}</h2><p className="where">{landmarkOf(shop)}, {place(me)}</p></div>{ok && <ShieldCheck className="yes" size={28} />}</div><small className="row"><Clock size={16} />{hoursOf(shop)}</small>
       <div className="two"><Btn kind="line" onClick={() => go('/shop/edit')}><Pencil size={18} />{t('Edit')}</Btn><Btn kind="line" disabled={!ok} onClick={() => go('/shop/preview')}><Eye size={18} />{t('See as customer')}</Btn></div></div>
     <div className="card"><h3>{t('Shop check')}</h3><Row on={ok}>{ok ? t('Checked by our team') : t('Waiting for our team to approve')}</Row><Row on={shop.has_location}>{shop.has_location ? t('Shop location is saved') : t('Shop location is not saved')}</Row>
       <small>{t('Do this standing at your shop. Customers nearby will see it first.')}</small><Btn kind="line" onClick={async () => { await api('PUT', '/my/shop/location', await locate()); await me.reload(); toast(t('Location saved')); }}><MapPin size={20} />{shop.has_location ? t('Update location') : t('Save this location')}</Btn></div>
     {ok && <Btn onClick={() => shareShop(me)}><Share2 size={20} />{t('Share your shop on WhatsApp')}</Btn>}
+    <div className="card"><h3>{t('Order alerts')}</h3>{!canAlert ? <small>{t('This browser cannot show alerts. Keep the app open to hear new orders.')}</small> : <><small>{on ? t('On for this phone. If a test alert does not come, turn off battery saving for your browser.') : t('Your phone will show an alert for each new order.')}</small>{on ? <><Btn kind="line" onClick={async () => { await api('POST', '/my/alerts/test'); toast(t('Lock the phone now. A test alert comes in a few seconds')); }}>{t('Send a test alert')}</Btn><Btn kind="text" onClick={async () => { await alertsOff(); await look(); }}>{t('Turn off alerts')}</Btn></> : <Btn kind="line" onClick={turnOn(look)}>{t('Turn on alerts')}</Btn>}</>}</div>
     <div className="card"><h3>{t('Language')}</h3><LangPick /></div><Btn kind="buy" onClick={() => { go('/'); role.set('buy'); }}><ShoppingBag size={20} />{t('Switch to customer')}</Btn><Sure label={t('Log out')} title={t('Log out?')} yes={t('Yes, log out')} note={count(basket.get()) > 0 && t('The items in your basket will be removed.')} go={signOut} /></main>;
 }
 function Edit() {

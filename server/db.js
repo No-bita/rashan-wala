@@ -36,6 +36,9 @@ export function setUp(db) {
     note TEXT NOT NULL DEFAULT '', flag TEXT NOT NULL DEFAULT '', flag_note TEXT NOT NULL DEFAULT '', reverses INTEGER UNIQUE REFERENCES khata_entries(id), at INTEGER NOT NULL,
     FOREIGN KEY(shop_id, customer_id) REFERENCES khata(shop_id, customer_id));
   CREATE TABLE IF NOT EXISTS shop_activity(id INTEGER PRIMARY KEY, shop_id INTEGER NOT NULL REFERENCES shops(id), kind TEXT NOT NULL, at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS push_phones(endpoint TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), p256dh TEXT NOT NULL, auth TEXT NOT NULL, lang TEXT NOT NULL, site TEXT NOT NULL, at INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS i_push_user ON push_phones(user_id);
   CREATE TABLE IF NOT EXISTS login_tries(key TEXT PRIMARY KEY, n INTEGER NOT NULL, at INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS i_orders_shop ON orders(shop_id, status);
   CREATE INDEX IF NOT EXISTS i_orders_newest ON orders(shop_id);

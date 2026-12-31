@@ -26,7 +26,7 @@ const call = async (method, url, token, body) => { const r = await fetch(`${base
   const c = await phone(buyer, 'buy'); await at(c, `/order/${id}`); await c.getByText('₹600').first().waitFor(); await c.getByText('नकद', { exact: true }).click();
   await tap(s, 'बिल बदलें'); await each.click(); await s.keyboard.type('250'); await shot(s, 'change-bill'); await tap(s, 'ग्राहक को बिल भेजें'); await alert(c, 'पक्का बिल जाँचें'); await c.getByText('₹500').first().waitFor();
   // The customer approves: the shop is told, and the main screen says what to do
-  await at(s, '/'); await s.getByText('नए ऑर्डर की घंटी').waitFor(); await tap(c, '₹500 का बिल मंज़ूर करें'); await alert(s, `ऑर्डर ${id}: बिल मंज़ूर हुआ। अब पैक करें`); await s.getByText('पैक करने हैं: 1').waitFor(); await shot(s, 'approved'); await s.waitForTimeout(3600); await shot(s, 'to-pack');
+  await at(s, '/'); await s.getByText('ऐप बंद हो, तब भी').waitFor(); await tap(c, '₹500 का बिल मंज़ूर करें'); await alert(s, `ऑर्डर ${id}: बिल मंज़ूर हुआ। अब पैक करें`); await s.getByText('पैक करने हैं: 1').waitFor(); await shot(s, 'approved'); await s.waitForTimeout(3600); await shot(s, 'to-pack');
   await s.getByText('पैक करने हैं: 1').click(); await s.getByRole('button', { name: 'पैक हो गया' }).waitFor();
   // The customer cancels while the shop is packing
   await call('POST', `/orders/${id}/cancel`, buyer); await alert(s, `ऑर्डर ${id}: ग्राहक ने रद्द कर दिया`); await s.getByText('सामान न दें').waitFor(); await s.waitForTimeout(3600); await shot(s, 'cancelled'); assert.equal(await s.getByRole('button', { name: 'पैक हो गया' }).count(), 0);

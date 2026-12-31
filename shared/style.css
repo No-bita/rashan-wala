@@ -121,3 +121,5 @@ html { scroll-padding:88px 0 150px; }
 .top.home .row { min-height:48px; } .seller .btn.text,.seller .lang [aria-pressed=true] { color:var(--deep); }
 
 .todo { margin:0; padding:0; list-style:none; counter-reset:n; display:grid; gap:12px; } .todo li { counter-increment:n; display:flex; gap:12px; align-items:flex-start; line-height:1.45; } .todo li::before { content:counter(n); flex:none; width:28px; height:28px; border-radius:50%; background:#d9f5e3; color:#0b5c36; font-weight:700; display:grid; place-items:center; }
+
+.work h3,.ready h3 { margin:0; } .work .rows { background:#fff; } .ready input.code { width:100%; }

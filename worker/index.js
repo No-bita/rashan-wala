@@ -11,7 +11,7 @@ export class Store extends DurableObject {
     super(ctx, env);
     const adminCode = env.TEAM_CODE ? String(env.TEAM_CODE) : undefined; // Without one, nobody can open the team page.
     this.port = ++port;
-    createApp(setUp(cloudDb(ctx.storage)), { adminCode, shopCode: env.SHOP_CODE, behindProxy: true }).listen(this.port);
+    createApp(setUp(cloudDb(ctx.storage)), { adminCode, shopCode: env.SHOP_CODE, behindProxy: true, later: p => ctx.waitUntil(p) }).listen(this.port);
   }
   fetch(request) { return handleAsNodeRequest(this.port, request); }
 }

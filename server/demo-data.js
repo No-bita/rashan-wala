@@ -72,6 +72,6 @@ function fillOrders(db, now, [gupta, ram, annapurna], rahul, person) {
 
 // Empties everything people have added, ready for fresh samples.
 export function clearAll(db) {
-  db.exec(`PRAGMA defer_foreign_keys = ON; DELETE FROM shop_activity; DELETE FROM khata_entries; DELETE FROM khata; DELETE FROM order_events; DELETE FROM order_lines; DELETE FROM orders;
+  db.exec(`PRAGMA defer_foreign_keys = ON; DELETE FROM push_phones; DELETE FROM shop_activity; DELETE FROM khata_entries; DELETE FROM khata; DELETE FROM order_events; DELETE FROM order_lines; DELETE FROM orders;
     DELETE FROM items; DELETE FROM sessions WHERE user_id IS NOT NULL OR delivery_shop_id IS NOT NULL; DELETE FROM access_requests; DELETE FROM login_tries; DELETE FROM shops; DELETE FROM users; DELETE FROM products WHERE starter=0`);
 }

@@ -1,3 +1,4 @@
+import { from64, seal, to64 } from '../server/push.js';
 import { matches, prepare, words } from '../shared/search.js';
 import { minutesLeft } from '../shared/hours.js';
 import test from 'node:test';
@@ -8,8 +9,8 @@ import { dump, load } from '../server/backup.js';
 import { serve } from './serve.js';
 
 async function setup() {
-  const db = openDb(':memory:'), clock = { t: Math.floor(Date.now() / 864e5) * 864e5 + 6.5 * 36e5 }; // noon in India, shops are open
-  const srv = await serve(db, { adminCode: 'team-code-9', deliveryApp: true, now: () => clock.t });
+  const sent = [], db = openDb(':memory:'), clock = { t: Math.floor(Date.now() / 864e5) * 864e5 + 6.5 * 36e5 }; // noon in India, shops are open
+  const srv = await serve(db, { adminCode: 'team-code-9', deliveryApp: true, now: () => clock.t, testWait: 0, send: async (url, o) => { sent.push({ url, ...o }); return { status: url.includes('gone') ? 410 : 201 }; } });
   const as = token => async (method, path, body) => {
     const r = await srv.fetch('/api' + path, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: body && JSON.stringify(body) });
     return { s: r.status, ...{ d: await r.json() } };
@@ -29,7 +30,7 @@ async function setup() {
   const place = async (extra = {}, who = asha) => (await who('POST', '/orders', { key: `k${++k}`, shopId: 1, lines: [{ productId: 1, qty: 2 }], fulfilment: 'delivery', address: 'Home', ...extra })).d.id;
   const quote = async (id, edit = {}) => { const o = (await ram('GET', '/my/orders')).d.find(x => x.id === id); return ram('POST', `/my/orders/${id}/quote`, { lines: o.lines.map(l => ({ id: l.id, qty: l.qty, price: l.price ?? 1000, available: true, ...edit })) }); };
   const ready = async (id, method) => { await quote(id); const t = (await asha('GET', `/orders/${id}`)).d.total; const r = await asha('POST', `/orders/${id}/approve`, { method, total: t }); await ram('POST', `/my/orders/${id}/pack`); return r; };
-  return { db, clock, login, codes, team, as, anon, ram, gupta, asha, imran, helper, code, place, quote, ready, end: () => srv.close() };
+  return { sent, db, clock, login, codes, team, as, anon, ram, gupta, asha, imran, helper, code, place, quote, ready, end: () => srv.close() };
 }
 const run = (name, fn) => test(name, async () => { const c = await setup(); try { await fn(c); } finally { c.end(); } });
 
@@ -145,6 +146,27 @@ run('a customer can report items not received, only when no code was used', asyn
   await say({ received: true }); assert.deepEqual(await list(), []); await say(); assert.equal((await list()).length, 1);
   assert.equal((await team('POST', `/team/reports/${id}/close`)).s, 200); assert.deepEqual(await list(), []); assert.equal((await say()).s, 409, 'closed stays closed'); assert.equal((await asha('GET', `/orders/${id}`)).d.not_received, 2);
   const b = await place(); await ready(b, 'cash'); await ram('POST', `/my/orders/${b}/handover`, { method: 'cash', code: (await asha('GET', `/orders/${b}`)).d.code }); assert.equal((await say({}, asha, b)).s, 409, 'the code proves it arrived');
+});
+
+test('alerts are locked exactly as the web push standard says', async () => { // the worked example in RFC 8291, appendix A
+  const d = 'yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw', pub = 'BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8', raw = from64(pub), C = { name: 'ECDH', namedCurve: 'P-256' };
+  const privateKey = await crypto.subtle.importKey('jwk', { kty: 'EC', crv: 'P-256', d, x: to64(raw.slice(1, 33)), y: to64(raw.slice(33)) }, C, false, ['deriveBits']), publicKey = await crypto.subtle.importKey('raw', raw, C, true, []);
+  const out = await seal('When I grow up, I want to be a watermelon', 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', 'BTBZMqHH6r4Tts7J_aSIgg', { pair: { privateKey, publicKey }, salt: from64('DGv6ra1nlYgDCS1FRnbzlw') });
+  assert.equal(to64(out), 'DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN');
+});
+
+run('a shopkeeper with alerts on is told about orders, and only that shop', async ({ sent, db, as, anon, asha, ram, gupta, place, quote }) => {
+  const wait = async n => { for (let i = 0; i < 100 && sent.length < n; i++) await new Promise(r => setTimeout(r, 10)); assert.equal(sent.length, n); return sent.at(-1); }, keys = { p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg' };
+  const on = (who, endpoint, site = 'https://app.example') => who('POST', '/my/alerts', { phone: { endpoint, keys }, site }), fcm = 'https://fcm.googleapis.com/fcm/send/ram';
+  const { key } = (await ram('GET', '/my/alerts')).d; assert.equal(from64(key).length, 65); assert.equal((await gupta('GET', '/my/alerts')).d.key, key); const joiner = as((await anon('POST', '/join', { phone: '1000000088', name: 'Nita' })).d.token); assert.equal((await joiner('GET', '/my/alerts')).s, 403, 'shopkeepers only');
+  for (const u of ['http://fcm.googleapis.com/x', 'https://evil.example/x', 'https://fcm.googleapis.com.evil.example/x', 'https://fcm.googleapis.com:8443/x', 'https://127.0.0.1/x', 'nonsense']) assert.equal((await on(ram, u)).s, 400, u);
+  const first = await place(); assert.equal(sent.length, 0, 'nobody switched alerts on'); assert.equal((await on(ram, fcm)).s, 200); assert.equal((await on(ram, fcm)).s, 200);
+  const id = await place(), r = await wait(1); assert.equal(r.url, fcm); assert.ok(!Buffer.from(r.body).toString('latin1').includes(`order/${id}`), 'unreadable on the way');
+  const [, jwt, k] = /^vapid t=(.+), k=(.+)$/.exec(r.headers.authorization), [h, c, s] = jwt.split('.'); assert.equal(k, key); const claims = JSON.parse(new TextDecoder().decode(from64(c))); assert.deepEqual([claims.aud, claims.sub], ['https://fcm.googleapis.com', 'https://app.example']);
+  const E = { name: 'ECDSA', namedCurve: 'P-256' }; assert.ok(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, await crypto.subtle.importKey('raw', from64(key), E, false, ['verify']), from64(s), new TextEncoder().encode(`${h}.${c}`)));
+  await quote(id); const o = (await asha('GET', `/orders/${id}`)).d; assert.equal(sent.length, 1, 'not for the shop\'s own taps'); await asha('POST', `/orders/${id}/approve`, { method: 'cash', total: o.total }); await wait(2); await asha('POST', `/orders/${id}/cancel`); await wait(3);
+  await ram('POST', '/my/alerts/test'); await wait(4); await ram('DELETE', '/my/alerts', { endpoint: fcm }); await asha('POST', `/orders/${first}/cancel`); await new Promise(r => setTimeout(r, 30)); assert.equal(sent.length, 4);
+  await on(ram, `${fcm}-gone`); await place(); await wait(5); for (let i = 0; i < 50 && db.prepare('SELECT COUNT(*) n FROM push_phones').get().n; i++) await new Promise(r => setTimeout(r, 10)); assert.equal(db.prepare('SELECT COUNT(*) n FROM push_phones').get().n, 0, 'a phone that is gone is forgotten');
 });
 
 run('people cannot see or change what is not theirs', async ({ asha, imran, gupta, ram, helper, anon, place }) => {

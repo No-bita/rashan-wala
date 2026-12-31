@@ -6,6 +6,7 @@ import { createApp } from '../server/app.js';
 import { setUp } from '../server/db.js';
 import { clearAll, fillDemo } from '../server/demo-data.js';
 
+delete window.PushManager; // no alerts without a server
 const TEAM = 'team', SHOP = 'cholesamosa';
 // ---- the saved copy of the database ----
 const disk = new Promise((ok, no) => { const r = indexedDB.open('rashan', 1); r.onupgradeneeded = () => r.result.createObjectStore('f'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });

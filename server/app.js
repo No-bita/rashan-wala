@@ -1,4 +1,5 @@
 import { indiaTime } from '../shared/hours.js';
+import { newKeys, request, validSub } from './push.js';
 import { exact, matches, prepare, words as wordsOf } from '../shared/search.js';
 import express from 'express';
 import crypto from 'node:crypto';
@@ -16,7 +17,7 @@ const MAX_MONEY = 10_000_000; // ₹1 lakh
 const money = v => int(v, 1, MAX_MONEY, 'Enter a valid amount');
 const METHODS = ['cash', 'upi', 'khata'];
 
-export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliveryApp = false, behindProxy = false } = {}) {
+export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliveryApp = false, behindProxy = false, send = (url, o) => fetch(url, { ...o, signal: AbortSignal.timeout(8000) }), later = () => {}, testWait = 8000 } = {}) {
   const app = express();
   if (behindProxy) app.set('trust proxy', 1);
   app.use(express.json({ limit: '100kb' }));
@@ -143,6 +144,41 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
   const canKhata = (o, except) => { const k = khataFor(o.shop_id, o.customer_id, except); return !!k && k.status === 'approved' && k.left >= o.total; };
   const entriesFor = (shop, cust) => q('SELECT id,kind,amount,order_id,note,flag,flag_note,reverses,at,EXISTS(SELECT 1 FROM khata_entries r WHERE r.reverses=e.id) reversed FROM khata_entries e WHERE shop_id=? AND customer_id=? ORDER BY id DESC', shop, cust);
 
+  // ---- alerts on the shopkeeper's phone while the app is closed ----
+  const keys = async () => {
+    const saved = () => { const r = one(`SELECT value FROM settings WHERE key='push'`); return r && JSON.parse(r.value); };
+    if (!saved()) run(`INSERT OR IGNORE INTO settings VALUES('push',?)`, JSON.stringify(await newKeys()));
+    return saved();
+  };
+  // Never slows down or breaks the action that caused it. A phone that is gone is forgotten.
+  const alertUser = (uid, make, wait = 0) => {
+    const phones = q('SELECT * FROM push_phones WHERE user_id=?', uid); if (!phones.length) return;
+    later((async () => {
+      if (wait) await new Promise(r => setTimeout(r, wait));
+      const k = await keys();
+      await Promise.all(phones.map(async p => { try { const r = await send(p.endpoint, await request(p, make(p.lang === 'hi'), k, p.site, now())); if ([404, 410].includes(r.status)) run('DELETE FROM push_phones WHERE endpoint=?', p.endpoint); } catch { /* the app itself still shows it */ } }));
+    })().catch(() => {}));
+  };
+  const alertShop = (o, hiTitle, enTitle) => {
+    const { owner_id } = one('SELECT owner_id FROM shops WHERE id=?', o.shop_id), { name } = one('SELECT name FROM users WHERE id=?', o.customer_id), { n } = one('SELECT COUNT(*) n FROM order_lines WHERE order_id=?', o.id);
+    alertUser(owner_id, inHi => ({ title: inHi ? hiTitle : enTitle, body: [name, inHi ? `${n} सामान` : `${n} items`, inHi ? `ऑर्डर ${o.id}` : `Order ${o.id}`].filter(Boolean).join(' · '), url: `${/^(New|Bill)/.test(enTitle) ? '/now' : '/order'}/${o.id}`, tag: `order-${o.id}` }));
+  };
+  app.get('/api/my/alerts', keeper, async (_req, res) => { res.json({ key: (await keys()).public }); });
+  app.post('/api/my/alerts', keeper, (req, res) => {
+    const s = req.body?.phone, site = String(req.body?.site ?? '');
+    bad(!validSub(s) || !/^https?:\/\/[a-z0-9.:-]{1,200}$/i.test(site), 'Alerts could not be switched on');
+    run('INSERT INTO push_phones VALUES(?,?,?,?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id,p256dh=excluded.p256dh,auth=excluded.auth,lang=excluded.lang,site=excluded.site,at=excluded.at', s.endpoint, req.uid, s.keys.p256dh, s.keys.auth, req.body.lang === 'en' ? 'en' : 'hi', site, now());
+    run('DELETE FROM push_phones WHERE user_id=? AND endpoint NOT IN (SELECT endpoint FROM push_phones WHERE user_id=? ORDER BY at DESC LIMIT 5)', req.uid, req.uid);
+    res.json({});
+  });
+  app.delete('/api/my/alerts', keeper, (req, res) => { run('DELETE FROM push_phones WHERE user_id=? AND endpoint=?', req.uid, String(req.body?.endpoint ?? '')); res.json({}); });
+  // Comes a few seconds later, so there is time to lock the phone.
+  app.post('/api/my/alerts/test', keeper, (req, res) => {
+    guard([[`alert ${req.uid}`, 10]], () => false);
+    alertUser(req.uid, inHi => ({ title: inHi ? 'सूचना चालू है' : 'Alerts are working', body: inHi ? 'नया ऑर्डर आने पर ऐसी ही सूचना आएगी।' : 'A new order will look like this.', url: '/', tag: 'test' }), testWait);
+    res.json({});
+  });
+
   // ---- customer: browse and compare ----
   // Open means switched on and inside the shop's hours, by India time.
   const OPEN = () => { const at = `'${indiaTime(now())}'`; return `(s.is_open AND (s.opens=s.closes OR CASE WHEN s.opens<s.closes THEN ${at}>=s.opens AND ${at}<s.closes ELSE ${at}>=s.opens OR ${at}<s.closes END))`; };
@@ -240,6 +276,7 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
       event(oid, 'placed', 'customer');
       return oid;
     });
+    alertShop({ id, shop_id: shop.id, customer_id: req.uid }, 'नया ऑर्डर आया है', 'New order');
     res.json({ id });
   });
   app.get('/api/orders', user, (req, res) => res.json(q(`SELECT * FROM orders WHERE customer_id=? ${RECENT}`, req.uid).map(o => view(o, 'customer'))));
@@ -252,15 +289,17 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
     bad(o.status === 'quoted' && (req.body.total !== o.total || (req.body.sent !== undefined && req.body.sent !== o.updated_at)), 'The bill has changed. Check it again', 409);
     bad(o.status === 'quoted' && method === 'khata' && !canKhata(o), 'This bill is more than your khata limit');
     tx(db, () => move(o, ['quoted'], 'approved', 'customer', { method }));
+    alertShop(o, 'बिल मंज़ूर हुआ। अब पैक करें', 'Bill approved. Pack it now');
     res.json({});
   });
-  app.post('/api/orders/:id/cancel', user, (req, res) => { const o = mine(req); tx(db, () => move(o, ['placed', 'quoted', 'approved'], 'cancelled', 'customer')); res.json({}); });
+  app.post('/api/orders/:id/cancel', user, (req, res) => { const o = mine(req); tx(db, () => move(o, ['placed', 'quoted', 'approved'], 'cancelled', 'customer')); if (o.status !== 'placed') alertShop(o, 'ग्राहक ने ऑर्डर रद्द किया। पैक न करें', 'The customer cancelled. Do not pack it'); else alertShop(o, 'ग्राहक ने ऑर्डर रद्द किया', 'The customer cancelled'); res.json({}); });
 
   // Only for orders the shop finished without the code. The customer can take it back until the team has closed it.
   app.post('/api/orders/:id/not-received', user, (req, res) => {
     const o = mine(req), says = req.body?.received ? 0 : 1;
     bad(!o.no_code || o.not_received === 2, 'This order has already moved on. Refresh and try again', 409);
     if (o.not_received !== says) tx(db, () => { run('UPDATE orders SET not_received=? WHERE id=?', says, o.id); event(o.id, says ? 'not_received' : 'received', 'customer'); });
+    if (says && !o.not_received) alertShop(o, 'ग्राहक का कहना है कि सामान नहीं मिला', 'The customer says items did not arrive');
     res.json({});
   });
 
