@@ -17,19 +17,48 @@ const MAX_MONEY = 10_000_000; // ₹1 lakh
 const money = v => int(v, 1, MAX_MONEY, 'Enter a valid amount');
 const METHODS = ['cash', 'upi', 'khata'];
 
-export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliveryApp = false, behindProxy = false, send = (url, o) => fetch(url, { ...o, signal: AbortSignal.timeout(8000) }), later = () => {}, testWait = 8000 } = {}) {
+export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliveryApp = false, behindProxy = false, send = (url, o) => fetch(url, { ...o, signal: AbortSignal.timeout(8000) }), later = () => {}, testWait = 8000, audit = null } = {}) {
   const app = express();
   if (behindProxy) app.set('trust proxy', 1);
   app.use(express.json({ limit: '100kb' }));
-  // Phones ask the same questions every few seconds. The last answer is kept, per login, until anything changes or a half hour begins (shops open and close then).
-  const kept = new Map();
+  // Phones ask the same questions every few seconds. The last answer is kept, per login, until something it shows changes or
+  // a half hour begins (shops open and close then). `shows` says what an answer is made of and `changes` what a request alters:
+  //   s = a shop's orders and khata, i = a shop's items, u = what one customer sees, find = prices across shops.
+  // Anything not listed in `changes` forgets every answer, so a new route is safe until someone lists it here.
+  const order = req => { const o = one('SELECT shop_id s,customer_id c FROM orders WHERE id=?', Number(req.params.id) || 0); return o && [`s${o.s}`, `u${o.c}`]; };
+  const entry = req => { const e = one('SELECT shop_id s,customer_id c FROM khata_entries WHERE id=?', Number(req.params.id) || 0); return e && [`s${e.s}`, `u${e.c}`]; };
+  const khataOf = req => req.shop && [`s${req.shop.id}`, `u${Number(req.params.cid) || 0}`], stock = req => req.shop && [`i${req.shop.id}`, 'find'], none = () => [];
+  const shows = {
+    '/api/me': r => [`u${r.uid}`], '/api/shops': r => [`u${r.uid}`], '/api/shops/:id': r => [`u${r.uid}`, `i${Number(r.params.id)}`], '/api/find': () => ['find'],
+    '/api/orders': r => [`u${r.uid}`], '/api/orders/:id': r => [`u${r.uid}`], '/api/khata': r => [`u${r.uid}`],
+    '/api/my/orders': r => [`s${r.shop.id}`], '/api/my/items': r => [`i${r.shop.id}`], '/api/my/khata': r => [`s${r.shop.id}`], '/api/my/khata/:cid': r => [`s${r.shop.id}`],
+  };
+  const changes = {
+    'POST /api/orders': (r, sent) => sent.id && order({ params: sent }), 'POST /api/orders/:id/approve': order, 'POST /api/orders/:id/cancel': order, 'POST /api/orders/:id/not-received': order,
+    'POST /api/my/orders/:id/quote': r => { const o = order(r); return o && [...o, ...stock(r)]; }, 'POST /api/my/orders/:id/reject': order, 'POST /api/my/orders/:id/cancel': order, 'POST /api/my/orders/:id/pack': order, 'POST /api/my/orders/:id/handover': order,
+    'POST /api/khata/request': r => { const id = Number(r.body?.shopId); return id && [`s${id}`, `u${r.uid}`]; }, 'POST /api/khata/entries/:id/flag': entry, 'POST /api/my/khata/entries/:id/resolve': entry,
+    'PUT /api/my/khata/:cid': khataOf, 'POST /api/my/khata/:cid/entries': khataOf, 'POST /api/my/items': stock, 'PATCH /api/my/items/:id': stock, 'DELETE /api/my/items/:id': stock,
+    'PUT /api/me/location': r => [`u${r.uid}`], 'DELETE /api/me/location': r => [`u${r.uid}`],
+    'POST /api/match': none, 'POST /api/access': none, 'POST /api/my/alerts': none, 'DELETE /api/my/alerts': none, 'POST /api/my/alerts/test': none,
+  };
+  const kept = new Map(), count = new Map(), more = x => count.set(x, (count.get(x) || 0) + 1);
+  const stamp = parts => [Math.floor(now() / 1_800_000), 'all', ...parts].map((x, i) => i ? count.get(x) || 0 : x).join();
   app.use('/api', (req, res, next) => {
     const send = res.json.bind(res);
-    if (req.method !== 'GET') { res.json = body => { kept.clear(); return send(body); }; return next(); }
-    const key = `${Math.floor(now() / 1_800_000)} ${req.get('authorization')} ${req.originalUrl}`, old = kept.get(key);
+    // Browsers may reuse an answer only after asking, and forget them all when a login ends.
+    res.set('cache-control', 'private, no-cache');
+    if (req.method !== 'GET') {
+      res.json = body => { const parts = changes[`${req.method} ${req.route?.path}`]?.(req, body || {}); if (parts) { parts.forEach(more); if (parts.length) more('any'); } else { more('all'); kept.clear(); } return send(body); };
+      return next();
+    }
     if (req.path.startsWith('/team')) return next();
-    if (old) return res.type('json').send(old);
-    res.json = body => { if (res.statusCode === 200) { if (kept.size >= 300) kept.clear(); kept.set(key, JSON.stringify(body)); } return send(body); };
+    const key = `${req.get('authorization')} ${req.originalUrl}`, old = kept.get(key), same = old && old.stamp === stamp(old.parts);
+    if (same && !audit) return res.type('json').send(old.body);
+    res.json = body => {
+      if (same && res.statusCode === 200 && JSON.stringify(body) !== old.body) audit(req.originalUrl);
+      if (res.statusCode === 200) { if (kept.size >= 1000) kept.clear(); const parts = shows[req.route?.path]?.(req) || ['any']; kept.set(key, { parts, stamp: stamp(parts), body: JSON.stringify(body) }); }
+      return send(body);
+    };
     next();
   });
   const q = (sql, ...a) => db.prepare(sql).all(...a);
@@ -48,14 +77,18 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
     for (const [k] of keys) run('INSERT INTO login_tries VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET n=n+1', k, now());
     if (msg) throw new Fail(401, msg);
   };
+  // A login ends after 90 days without use. The last use is noted once a day at most.
+  const UNUSED = 90 * 864e5;
   const session = (userId, shopId, byCode = 0) => {
     const token = crypto.randomBytes(24).toString('base64url');
-    run('INSERT INTO sessions(token,user_id,delivery_shop_id,created_at,by_code) VALUES(?,?,?,?,?)', token, userId, shopId, now(), byCode);
+    run('DELETE FROM sessions WHERE used_at<?', now() - UNUSED);
+    run('INSERT INTO sessions(token,user_id,delivery_shop_id,created_at,used_at,by_code) VALUES(?,?,?,?,?,?)', token, userId, shopId, now(), now(), byCode);
     return token;
   };
   const sessionOf = req => {
     const s = one('SELECT * FROM sessions WHERE token=?', (req.get('authorization') || '').replace('Bearer ', ''));
-    bad(!s, 'Please log in again', 401);
+    bad(!s || now() - s.used_at > UNUSED, 'Please log in again', 401);
+    if (now() - s.used_at > 864e5) run('UPDATE sessions SET used_at=? WHERE token=?', now(), s.token);
     return s;
   };
   const user = (req, _r, next) => { const s = sessionOf(req); bad(!s.user_id, 'Please log in again', 401); req.uid = s.user_id; req.byCode = !!s.by_code; next(); };
@@ -112,7 +145,7 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
     guard([[`ip ${req.ip}`, 30]], () => !!s, 'Wrong shop code');
     res.json({ token: session(null, s.id) });
   });
-  app.post('/api/logout', (req, res) => { run('DELETE FROM sessions WHERE token=?', sessionOf(req).token); res.json({}); });
+  app.post('/api/logout', (req, res) => { run('DELETE FROM sessions WHERE token=?', sessionOf(req).token); res.set('clear-site-data', '"cache"'); res.json({}); });
   app.get('/api/me', visitor, (req, res) => res.json({
     // The exact position is never sent back. Only the delivery app (v2) may read it.
     user: one(`SELECT u.id,u.phone,u.name,u.locality,u.ref_code,u.located_at,(SELECT COUNT(*) FROM users r WHERE r.referred_by=u.id AND r.first_login_at IS NOT NULL) invited FROM users u WHERE id=?`, req.uid) || null, by_code: !!req.byCode,
@@ -156,7 +189,13 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
     later((async () => {
       if (wait) await new Promise(r => setTimeout(r, wait));
       const k = await keys();
-      await Promise.all(phones.map(async p => { try { const r = await send(p.endpoint, await request(p, make(p.lang === 'hi'), k, p.site, now())); if ([404, 410].includes(r.status)) run('DELETE FROM push_phones WHERE endpoint=?', p.endpoint); } catch { /* the app itself still shows it */ } }));
+      const all = await Promise.all(phones.map(async p => {
+        let r; try { r = await send(p.endpoint, await request(p, make(p.lang === 'hi'), k, p.site, now())); } catch { return 'no answer'; }
+        if ([404, 410].includes(r.status)) { run('DELETE FROM push_phones WHERE endpoint=?', p.endpoint); return 'phone gone'; }
+        return r.status >= 200 && r.status < 300 ? 'accepted' : `refused ${r.status}`;
+      }));
+      // For the team page: only when and how it went, never what it said.
+      run('INSERT INTO push_last VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET at=excluded.at,result=excluded.result', uid, now(), all.includes('accepted') ? 'accepted' : all[0]);
     })().catch(() => {}));
   };
   // Anyone can read a locked phone's screen, so an alert never names the customer.
@@ -439,8 +478,12 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
     tx(db, () => { run('UPDATE orders SET payment_state=? WHERE id=?', st, o.id); event(o.id, `payment_${st}`, 'shop'); });
   });
 
-  app.get('/api/my/khata', owner, (req, res) => res.json(q('SELECT k.customer_id,u.name,u.phone FROM khata k JOIN users u ON u.id=k.customer_id WHERE k.shop_id=? ORDER BY u.name', req.shop.id)
-    .map(k => ({ ...k, ...khataFor(req.shop.id, k.customer_id), entries: entriesFor(req.shop.id, k.customer_id) }))));
+  // The list has balances only. The entries come when one khata is opened.
+  app.get('/api/my/khata', owner, (req, res) => {
+    const sums = new Map(q(`SELECT customer_id,SUM(CASE WHEN kind='udhar' THEN amount ELSE -amount END) due,SUM(flag='open') open FROM khata_entries WHERE shop_id=? GROUP BY customer_id`, req.shop.id).map(x => [x.customer_id, x]));
+    res.json(q('SELECT k.customer_id,k.status,k.credit_limit,u.name,u.phone FROM khata k JOIN users u ON u.id=k.customer_id WHERE k.shop_id=? ORDER BY u.name', req.shop.id).map(k => ({ ...k, due: sums.get(k.customer_id)?.due || 0, open: sums.get(k.customer_id)?.open || 0 })));
+  });
+  app.get('/api/my/khata/:cid', owner, (req, res) => { const { cid, k } = account(req); res.json({ customer_id: cid, ...one('SELECT name,phone FROM users WHERE id=?', cid), ...k, entries: entriesFor(req.shop.id, cid) }); });
   app.post('/api/my/khata', owner, (req, res) => {
     const phone = phoneOf(req.body?.phone), name = text(req.body?.name, 60, 'Enter the customer name'), limit = money(req.body?.limit);
     tx(db, () => {
@@ -516,6 +559,7 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
   app.use((e, _req, res, _next) => {
     const status = e.status || 500;
     if (status === 500) console.error(e);
+    if (e.message === 'Please log in again') res.set('clear-site-data', '"cache"');
     res.status(status).json({ error: e instanceof Fail ? e.message : 'Something went wrong. Try again' });
   });
   return app;

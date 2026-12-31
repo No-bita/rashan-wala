@@ -16,7 +16,7 @@ export const invite = store('rw.invite', {});
 const link = new URLSearchParams(location.search);
 if (link.has('ref')) { invite.set({ ref: link.get('ref').slice(0, 12), shop: Number(link.get('shop')) || null }); history.replaceState(null, '', '/' + location.hash); }
 if (link.has('from')) { role.set('shop'); history.replaceState(null, '', '/' + location.hash); }
-export const { api, useLive } = client(token);
+export const { api, useLive } = client(token, () => { forget(); import('./alerts.js').then(a => a.alertsOff(true)).catch(() => {}); });
 export const Me = createContext(null);
 const hash = () => location.hash.slice(1) || '/';
 export const useRoute = () => useSyncExternalStore(f => (addEventListener('hashchange', f), () => removeEventListener('hashchange', f)), hash);
@@ -27,5 +27,6 @@ export const editBasket = f => basket.set(b => { const n = { ...f(b), key: newKe
 export const clearBasket = () => basket.set(EMPTY);
 export const setQty = (shop, id, qty) => editBasket(b => { const lines = b.shop?.id === shop.id ? { ...b.lines } : {}; if (qty > 0) lines[id] = qty; else delete lines[id]; return { shop: { id: shop.id, name: shop.name, name_hi: shop.name_hi }, lines, extras: b.shop?.id === shop.id ? b.extras : [] }; });
 export const count = b => Object.keys(b.lines).length + b.extras.length;
-export const signOut = async () => { await (await import('./alerts.js')).alertsOff(); await api('POST', '/logout').catch(() => {}); clearBasket(); address.set({ address: '', landmark: '' }); spot.set({}); bills.set({}); role.set(null); go('/'); token.set(null); };
+const forget = () => { clearBasket(); address.set({ address: '', landmark: '' }); spot.set({}); bills.set({}); };
+export const signOut = async () => { await (await import('./alerts.js')).alertsOff(); await api('POST', '/logout').catch(() => {}); forget(); role.set(null); go('/'); token.set(null); };
 export const STATUS = o => o.no_code ? 'Completed' : ({ placed: 'The shop is checking your items', quoted: 'Check the final bill', approved: 'The shop is packing', packed: o.fulfilment === 'pickup' ? 'Ready. Collect it from the shop' : 'Packed and coming to you', out: 'Packed and coming to you', done: 'Items received', cancelled: 'Cancelled', rejected: 'The shop declined' })[o.status];

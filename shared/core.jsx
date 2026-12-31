@@ -37,13 +37,14 @@ export const methodName = m => ({ cash: t('Cash'), upi: t('UPI'), khata: t('Khat
 export const mapsLink = a => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(a)}`;
 
 // ---- server ----
-export function client(tokenStore) {
+// `ended` runs when the server says a login is over, so nothing private stays on a shared phone.
+export function client(tokenStore, ended) {
   const api = async (method, path, body) => {
     let r;
     try { r = await fetch('/api' + path, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${tokenStore.get() || ''}` }, body: body && JSON.stringify(body) }); }
     catch { throw Object.assign(new Error('No internet'), { offline: true }); }
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) { if (r.status === 401 && tokenStore.get()) tokenStore.set(null); throw new Error(d.error || 'Something went wrong. Try again'); }
+    if (!r.ok) { if (r.status === 401 && tokenStore.get() && !path.endsWith('/login')) { ended?.(); tokenStore.set(null); } throw new Error(d.error || 'Something went wrong. Try again'); }
     return d;
   };
   // "In use" means on screen and touched in the last 3 minutes.

@@ -56,7 +56,7 @@ export function Shop() {
     {page === 'items' ? id === 'add' ? <AddItems live={items} /> : id === 'new' ? <OwnItem live={items} name={act} /> : <Items live={items} />
       : page === 'orders' ? <Orders live={orders} />
       : page === 'order' ? <State live={orders}>{!order ? <Gone /> : act === 'check' && ['placed', 'quoted'].includes(order.status) ? <Quote key={id} o={order} reload={() => { items.reload(); return orders.reload(); }} /> : act === 'hand' && ['packed', 'out'].includes(order.status) ? <Hand key={id} o={order} khata={khata.data?.find(x => x.customer_id === order.customer_id)} reload={() => { orders.reload(); khata.reload(); }} /> : <Details o={order} reload={orders.reload} />}</State>
-      : page === 'khata' ? id === 'new' ? <AddCustomer reload={khata.reload} /> : id ? <State live={khata}>{!k ? <Gone /> : k.status === 'requested' || act === 'limit' ? <Limit key={id} k={k} reload={khata.reload} /> : <OneKhata key={id} k={k} reload={khata.reload} />}</State> : <Khata live={khata} />
+      : page === 'khata' ? id === 'new' ? <AddCustomer reload={khata.reload} /> : id ? <State live={khata}>{!k ? <Gone /> : k.status === 'requested' || act === 'limit' ? <Limit key={id} k={k} reload={khata.reload} /> : <OpenKhata key={id} id={id} list={khata} />}</State> : <Khata live={khata} />
       : page === 'shop' ? id === 'edit' ? <Edit /> : id === 'preview' ? <Preview /> : <MyShop alerts={alerts} /> : <Dashboard focus={page === 'now' ? Number(id) : null} alerts={alerts} left={left} soon={soon} orders={orders} khata={khata} items={items} />}
     {!full && <Tabs at={tab} items={[['/', LayoutDashboard, 'Dashboard'], ['/items', Package, 'My items'], ['/orders', ClipboardList, 'Orders', needs], ['/shop', Settings, 'My shop']]} />}</div>;
 }
@@ -98,7 +98,7 @@ function Ready({ o, reload }) {
 const turnOn = look => async () => { try { await alertsOn(); toast(t('Lock the phone now. A test alert comes in a few seconds')); } finally { await look(); } };
 function Dashboard({ orders, khata, items, left, soon, focus, alerts: [on, look] }) {
   const me = useContext(Me), { shop } = me, os = orders.data || [], ks = khata.data || [], today = new Date().toDateString();
-  const asks = ks.filter(k => k.status === 'requested' || k.entries.some(e => e.flag === 'open')).length;
+  const asks = ks.filter(k => k.status === 'requested' || k.open).length;
   const Go = ({ Icon, to, children }) => <button className="row" onClick={() => go(to)}><i className="ic o"><Icon /></i><h3 className="grow">{children}</h3><ChevronRight /></button>;
   if (shop.status === 'pending') return <main className="main page"><div className="card cen"><i className="big o"><Store size={40} /></i><h1>{t('Your shop is added')}</h1><p>{t('Our team will visit and check your shop. After that, customers can see it.')}</p></div>
     <h2>{t('Do this until then')}</h2><div className="rows"><Go Icon={Package} to="/items/add">{t('Add your items')}</Go><Go Icon={NotebookText} to="/khata">{t('Start customer khata')}</Go></div><small>{t('You do not need to give any documents.')}</small></main>;
@@ -194,11 +194,11 @@ function Hand({ o, khata, reload }) {
 // ---- S11, S12, S13: khata ----
 function Khata({ live }) {
   const [q, setQ] = useState(''), ks = live.data || [], asks = ks.filter(k => k.status === 'requested'), owe = ks.filter(k => k.due > 0), s = q.trim().toLowerCase();
-  const list = ks.filter(k => k.status !== 'requested' && (!s || matches(prepare(`${k.name} ${k.phone}`), words(s)))).sort((a, b) => b.entries.some(e => e.flag === 'open') - a.entries.some(e => e.flag === 'open') || b.due - a.due);
+  const list = ks.filter(k => k.status !== 'requested' && (!s || matches(prepare(`${k.name} ${k.phone}`), words(s)))).sort((a, b) => !!b.open - !!a.open || b.due - a.due);
   return <><Top back="/" title={t('Udhar khata')} /><main className="main"><State live={live}><div className="sum o"><small>{t('Total to collect')}</small><b>{rs(total(ks))}</b><p>{t('Customers who owe: {n}', { n: owe.length })}</p></div>
     {asks.map(k => <div className="card gold" key={k.customer_id}><div className="row"><div className="grow"><h3>{k.name || k.phone}</h3><small>{t('Wants a khata')}</small></div><Btn kind="small" aria-label={`${t('View')}: ${k.name}`} onClick={() => go(`/khata/${k.customer_id}`)}>{t('View')}</Btn></div></div>)}
     <Btn onClick={() => go('/khata/new')}><Plus size={20} />{t('Add customer')}</Btn>
-    {list.length + (s ? 1 : 0) > 0 ? <><SearchBox q={q} set={setQ} label={t('Search customers')} />{!list.length ? <p className="quiet">{t('Nothing found')}</p> : <div className="rows">{list.map(k => <button className="row" key={k.customer_id} onClick={() => go(`/khata/${k.customer_id}`)}><i className="ic"><User /></i><div className="grow"><h3>{k.name || k.phone}</h3><small>{k.status === 'stopped' ? t('Khata stopped') : t('Limit {p}', { p: rs(k.credit_limit) })}</small>{k.entries.some(e => e.flag === 'open') && <span className="tag gold">{t('Entry reported')}</span>}</div><span className={`amt ${k.due > 0 ? 'owed' : 'paid'}`}>{rs(Math.abs(k.due))}{k.due < 0 && <small>{t('Advance')}</small>}</span></button>)}</div>}</> : !asks.length && <Note Icon={NotebookText} text={t('No khata customers yet.')} />}
+    {list.length + (s ? 1 : 0) > 0 ? <><SearchBox q={q} set={setQ} label={t('Search customers')} />{!list.length ? <p className="quiet">{t('Nothing found')}</p> : <div className="rows">{list.map(k => <button className="row" key={k.customer_id} onClick={() => go(`/khata/${k.customer_id}`)}><i className="ic"><User /></i><div className="grow"><h3>{k.name || k.phone}</h3><small>{k.status === 'stopped' ? t('Khata stopped') : t('Limit {p}', { p: rs(k.credit_limit) })}</small>{k.open > 0 && <span className="tag gold">{t('Entry reported')}</span>}</div><span className={`amt ${k.due > 0 ? 'owed' : 'paid'}`}>{rs(Math.abs(k.due))}{k.due < 0 && <small>{t('Advance')}</small>}</span></button>)}</div>}</> : !asks.length && <Note Icon={NotebookText} text={t('No khata customers yet.')} />}
   </State></main></>;
 }
 function LimitField({ start }) {
@@ -211,6 +211,10 @@ function Limit({ k, reload }) {
     {k.status === 'approved' ? <Sure label={t('Stop khata')} title={t('Stop this khata?')} yes={t('Yes, stop it')} note={t('What is due stays. New udhar cannot be added.')} go={async () => { await api('PUT', `/my/khata/${k.customer_id}`, { status: 'stopped' }); await reload(); go(back); }} /> : <Btn kind="text" onClick={() => go(back)}>{t('Not now')}</Btn>}</main></>;
 }
 const AddCustomer = ({ reload }) => <><Top back="/khata" title={t('Add customer')} /><main className="main"><Form label={t('Open khata')} onSubmit={async f => { await api('POST', '/my/khata', { ...f, limit: rupees(f.limit) }); await reload(); go('/khata'); }}><Field label={t('Customer name')} name="name" maxLength={60} required /><Field label={t('Phone number')} name="phone" type="tel" inputMode="numeric" maxLength={14} required /><LimitField /></Form></main></>;
+function OpenKhata({ id, list }) {
+  const live = useLive(`/my/khata/${id}`, 60000);
+  return <State live={live}>{live.data && <OneKhata k={live.data} reload={() => Promise.all([live.reload(), list.reload()])} />}</State>;
+}
 function OneKhata({ k, reload }) {
   const [form, set] = useState(null), [undo, setUndo] = useState(null), path = `/my/khata/${k.customer_id}`;
   // One key per entry being written. It is kept after a failed save until the list shows what was really saved, so a second try is not a second udhar.

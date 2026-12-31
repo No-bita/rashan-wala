@@ -32,8 +32,11 @@ function Samples({ fresh, go }) {
   return <div className="card gold"><h3>{fresh ? 'Add sample data' : 'Start again with sample data'}</h3><p><small>4 shops, 8 people, orders at every step and khata. Every number starts with 1, so nobody is real.</small></p>
     {fresh ? <Btn onClick={run}>Add sample data</Btn> : !sure ? <Btn kind="line" onClick={() => set(true)}>Start again</Btn> : <><p>This deletes every shop, order and khata now in the app, and logs everyone out.</p><Btn kind="stop" onClick={run}>Yes, delete and start again</Btn><Btn kind="line" onClick={() => set(false)}>Keep what is here</Btn></>}</div>;
 }
+const when = at => new Date(at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+// "Accepted" means the phone's alert service took it. Whether the phone showed it cannot be seen from here.
+const alertsOf = s => `Order alerts: ${s.alert_phones ? `on, ${s.alert_phones} ${s.alert_phones === 1 ? 'phone' : 'phones'}` : 'off'}${s.alert_at ? ` · last one ${when(s.alert_at)}: ${{ accepted: 'accepted for delivery', 'phone gone': 'failed, that phone has turned alerts off', 'no answer': 'failed, the alert service did not answer' }[s.alert_result] || `failed, the alert service ${s.alert_result}`}` : ''}`;
 function Report({ r, act }) {
-  const [sure, set] = useState(false), when = at => new Date(at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  const [sure, set] = useState(false);
   return <div className="card gold"><h3>Order {r.id} · {rs(r.total)} · {{ cash: 'cash', upi: 'UPI', khata: 'khata' }[r.method]}</h3><p>The shop finished this order without the customer's code. The customer says the items did not arrive.</p>
     <small>Finished {when(r.finished)} · reported {when(r.at)}</small><small>{r.fulfilment === 'pickup' ? 'Pick up from the shop' : `Home delivery: ${r.address}`}</small>
     <div className="two"><a className="btn line" href={`tel:${r.customer_phone}`}>Call customer</a><a className="btn line" href={`tel:${r.shop_phone}`}>Call shop</a></div><small>Customer: {r.customer}, {r.customer_phone}<br />Shop: {r.shop}, {r.shop_phone}</small>
@@ -41,7 +44,7 @@ function Report({ r, act }) {
 }
 function Shop({ s, act }) {
   const set = b => act(api('POST', `/team/shops/${s.id}`, b));
-  return <div className={`card ${s.status === 'pending' ? 'gold' : ''}`}><div className="row"><div className="grow"><h3>{s.name}</h3><small>{s.landmark}, {s.locality}</small><small>{s.owner} · {s.phone} · {s.items} items · {s.has_location ? 'location saved' : 'no location yet'}</small></div><span className={`tag ${s.status === 'approved' ? 'ok' : ''}`}>{{ pending: 'Waiting', approved: 'Approved', stopped: 'Hidden' }[s.status]}</span></div>
+  return <div className={`card ${s.status === 'pending' ? 'gold' : ''}`}><div className="row"><div className="grow"><h3>{s.name}</h3><small>{s.landmark}, {s.locality}</small><small>{s.owner} · {s.phone} · {s.items} items · {s.has_location ? 'location saved' : 'no location yet'}</small><small>{alertsOf(s)}</small></div><span className={`tag ${s.status === 'approved' ? 'ok' : ''}`}>{{ pending: 'Waiting', approved: 'Approved', stopped: 'Hidden' }[s.status]}</span></div>
     {s.status === 'approved' ? <><small>{s.name_hi} · {s.landmark_hi || 'landmark needs Hindi'}</small><Btn kind="stop" onClick={() => set({ status: 'stopped' })}>Hide from customers</Btn></> : null}
     {(s.status !== 'approved' || !s.name_hi || !s.landmark_hi) && <Form label={s.status === 'approved' ? 'Save Hindi names' : 'Approve shop'} onSubmit={async f => { await set({ ...f, status: 'approved' }); toast('Saved'); }}><Field label="Shop name in Hindi" name="name_hi" maxLength={60} required defaultValue={s.name_hi} /><Field label="Landmark in Hindi" name="landmark_hi" maxLength={100} required defaultValue={s.landmark_hi} /></Form>}</div>;
 }

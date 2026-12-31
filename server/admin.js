@@ -10,13 +10,13 @@ export function adminRoutes(app, { db, q, one, run, now, adminCode, guard, sessi
   app.post('/api/team/login', (req, res) => {
     guard([[`team ${req.ip}`, 10]], () => !!adminCode && crypto.timingSafeEqual(sha(req.body?.code), sha(adminCode)), 'Wrong team code');
     const token = crypto.randomBytes(24).toString('base64url');
-    run('INSERT INTO sessions(token,is_admin,created_at) VALUES(?,1,?)', token, now());
+    run('INSERT INTO sessions(token,is_admin,created_at,used_at) VALUES(?,1,?,?)', token, now(), now());
     res.json({ token });
   });
   const team = (req, _r, next) => { const s = sessionOf(req); if (!s.is_admin || now() - s.created_at > 12 * 3600_000) throw new Fail(401, 'Please log in again'); next(); };
   app.get('/api/team', team, (_req, res) => res.json({
-    shops: q(`SELECT s.id,s.name,s.name_hi,s.landmark,s.landmark_hi,s.status,s.lat IS NOT NULL has_location,l.name_en locality,u.name owner,u.phone,(SELECT COUNT(*) FROM items i WHERE i.shop_id=s.id) items
-      FROM shops s JOIN users u ON u.id=s.owner_id JOIN localities l ON l.id=s.locality ORDER BY s.status='pending' DESC,s.id DESC`),
+    shops: q(`SELECT s.id,s.name,s.name_hi,s.landmark,s.landmark_hi,s.status,s.lat IS NOT NULL has_location,l.name_en locality,u.name owner,u.phone,(SELECT COUNT(*) FROM items i WHERE i.shop_id=s.id) items,(SELECT COUNT(*) FROM push_phones p WHERE p.user_id=u.id) alert_phones,a.at alert_at,a.result alert_result
+      FROM shops s LEFT JOIN push_last a ON a.user_id=s.owner_id JOIN users u ON u.id=s.owner_id JOIN localities l ON l.id=s.locality ORDER BY s.status='pending' DESC,s.id DESC`),
     reports: q(`SELECT o.id,o.total,o.method,o.fulfilment,o.address,o.updated_at finished,(SELECT MAX(at) FROM order_events e WHERE e.order_id=o.id AND e.event='not_received') at,c.name customer,c.phone customer_phone,s.name shop,u.phone shop_phone
       FROM orders o JOIN users c ON c.id=o.customer_id JOIN shops s ON s.id=o.shop_id JOIN users u ON u.id=s.owner_id WHERE o.not_received=1 ORDER BY o.id`),
     requests: q(`SELECT a.phone,a.name,a.at,r.name invited_by,EXISTS(SELECT 1 FROM users u WHERE u.phone=a.phone AND u.code_hash IS NOT NULL) has_code FROM access_requests a LEFT JOIN users r ON r.id=a.referred_by ORDER BY a.at`),

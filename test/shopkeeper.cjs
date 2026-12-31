@@ -32,7 +32,7 @@ const call = async (method, url, token, body) => { const r = await fetch(`${base
   await call('POST', `/orders/${id}/cancel`, buyer); await alert(s, `ऑर्डर ${id}: ग्राहक ने रद्द कर दिया`); await s.getByText('सामान न दें').waitFor(); await s.waitForTimeout(3600); await shot(s, 'cancelled'); assert.equal(await s.getByRole('button', { name: 'पैक हो गया' }).count(), 0);
 
   // The reply is lost after the udhar is saved. Trying again must not add it twice; a new one afterwards must count
-  const k = async () => (await call('GET', '/my/khata', shop)).find(x => x.status === 'approved' && x.due > 0), was = await k(); let lost = 0;
+  const k = async () => call('GET', `/my/khata/${(await call('GET', '/my/khata', shop)).find(x => x.status === 'approved' && x.due > 0).customer_id}`, shop), was = await k(); let lost = 0;
   await s.route('**/entries', async r => { if (lost++) return r.continue(); await r.fetch(); await r.abort(); });
   await at(s, `/khata/${was.customer_id}`); const add = async amount => { await tap(s, 'उधार जोड़ें'); await s.getByLabel('रकम').fill(amount); await s.getByRole('dialog').getByRole('button', { name: 'सेव करें' }).click(); };
   await add('100'); await alert(s, 'इंटरनेट नहीं है'); assert.equal((await k()).due, was.due + 10000); await s.waitForTimeout(500); await s.getByRole('dialog').getByRole('button', { name: 'सेव करें' }).click(); await s.getByRole('dialog').waitFor({ state: 'detached' }); assert.equal((await k()).due, was.due + 10000, 'saved once');

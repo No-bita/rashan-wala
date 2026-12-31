@@ -39,6 +39,7 @@ export function setUp(db) {
   CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS push_phones(endpoint TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), p256dh TEXT NOT NULL, auth TEXT NOT NULL, lang TEXT NOT NULL, site TEXT NOT NULL, at INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS i_push_user ON push_phones(user_id);
+  CREATE TABLE IF NOT EXISTS push_last(user_id INTEGER PRIMARY KEY REFERENCES users(id), at INTEGER NOT NULL, result TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS login_tries(key TEXT PRIMARY KEY, n INTEGER NOT NULL, at INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS i_orders_shop ON orders(shop_id, status);
   CREATE INDEX IF NOT EXISTS i_orders_newest ON orders(shop_id);
@@ -48,9 +49,13 @@ export function setUp(db) {
   CREATE INDEX IF NOT EXISTS i_referred ON users(referred_by) WHERE referred_by IS NOT NULL;
   CREATE INDEX IF NOT EXISTS i_lines ON order_lines(order_id);
   CREATE INDEX IF NOT EXISTS i_khata ON khata_entries(shop_id, customer_id);
+  CREATE INDEX IF NOT EXISTS i_khata_customer ON khata(customer_id);
+  CREATE INDEX IF NOT EXISTS i_events ON order_events(order_id);
   `);
   // Databases made before customers could sign up without a code: everyone logged in there had used one.
   if (!db.prepare("SELECT 1 x FROM pragma_table_info('sessions') WHERE name='by_code'").get()) db.exec('ALTER TABLE sessions ADD COLUMN by_code INTEGER NOT NULL DEFAULT 0; UPDATE sessions SET by_code=1 WHERE user_id IS NOT NULL');
+  // Everyone logged in before this was noted gets a fresh 90 days.
+  if (!db.prepare("SELECT 1 x FROM pragma_table_info('sessions') WHERE name='used_at'").get()) db.exec(`ALTER TABLE sessions ADD COLUMN used_at INTEGER NOT NULL DEFAULT 0; UPDATE sessions SET used_at=${Date.now()}`);
   if (!db.prepare("SELECT 1 x FROM pragma_table_info('orders') WHERE name='no_code'").get()) db.exec('ALTER TABLE orders ADD COLUMN no_code INTEGER NOT NULL DEFAULT 0');
   // not_received: 0 no, 1 the customer says so and the team has not closed it, 2 closed by the team.
   if (!db.prepare("SELECT 1 x FROM pragma_table_info('orders') WHERE name='not_received'").get()) db.exec('ALTER TABLE orders ADD COLUMN not_received INTEGER NOT NULL DEFAULT 0');
@@ -89,6 +94,7 @@ export function giveCode(db, userId) {
   const code = String(crypto.randomInt(100000, 1000000)), salt = crypto.randomBytes(12).toString('hex');
   db.prepare('UPDATE users SET code_salt=?,code_hash=? WHERE id=?').run(salt, hash(code, salt).toString('hex'), userId);
   db.prepare('DELETE FROM sessions WHERE user_id=?').run(userId);
+  db.prepare('DELETE FROM push_phones WHERE user_id=?').run(userId);
   return code;
 }
 export const codeMatches = (u, code) => !!u?.code_hash && crypto.timingSafeEqual(hash(String(code), u.code_salt), Buffer.from(u.code_hash, 'hex'));

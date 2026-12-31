@@ -15,9 +15,9 @@ export async function alertsOn() {
   await tell(s); await api('POST', '/my/alerts/test');
 }
 // Also on log out, so the next person using this phone never sees this shop's orders.
-export async function alertsOff() {
+export async function alertsOff(ended) {
   const s = await current().catch(() => null); if (!s) return;
-  await api('DELETE', '/my/alerts', { endpoint: s.endpoint }).catch(() => {}); await s.unsubscribe().catch(() => {});
+  if (!ended) await api('DELETE', '/my/alerts', { endpoint: s.endpoint }).catch(() => {}); await s.unsubscribe().catch(() => {});
 }
 // null while finding out. Each opening tells the server again, in case it has lost this phone, and clears old alerts from the tray.
 export function useAlertsOn() {

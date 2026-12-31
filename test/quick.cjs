@@ -2,7 +2,7 @@
 // NODE_PATH=$(npm root -g) node test/quick.cjs <folder for pictures>
 const { chromium } = require('playwright'), { spawn, execFileSync } = require('child_process'), fs = require('fs'), os = require('os'), path = require('path'), assert = require('assert');
 const out = process.argv[2], root = path.resolve(__dirname, '..'), base = 'http://localhost:4402', quiet = '--disable-warning=ExperimentalWarning';
-const env = { ...process.env, DB_FILE: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'rw-')), 'a.db'), PORT: '4402', SHOP_CODE: 'cholesamosa' };
+const env = { ...process.env, DB_FILE: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'rw-')), 'a.db'), PORT: '4402', SHOP_CODE: 'cholesamosa', TEAM_CODE: 'quick-team' };
 fs.mkdirSync(out, { recursive: true }); execFileSync('node', [quiet, 'server/demo.js', '--json', '--no-orders'], { cwd: root, env });
 const srv = spawn('node', [quiet, 'server/index.js'], { cwd: root, env, stdio: 'ignore' }); process.on('exit', () => srv.kill());
 const call = async (method, p, body, token = '') => { const r = await fetch(`${base}/api${p}`, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: body && JSON.stringify(body) }), d = await r.json(); if (!r.ok) throw new Error(`${p} ${r.status} ${JSON.stringify(d)}`); return d; };
@@ -40,5 +40,12 @@ const call = async (method, p, body, token = '') => { const r = await fetch(`${b
   await s.evaluate(() => { location.hash = '/items'; }); await ctx.serviceWorkers()[0].evaluate(async u => { for (const c of await clients.matchAll({ includeUncontrolled: true })) c.postMessage({ open: u }); }, `/now/${three}`); await s.getByText('नए ऑर्डर: 1').waitFor();
   await at('/shop'); await s.getByText('जाँच सूचना भेजें').scrollIntoViewIfNeeded(); await shot('settings'); await tap('लॉग आउट'); await tap('हाँ, लॉग आउट करें'); await s.getByText('क्या आपकी दुकान है?').waitFor(); assert.equal(await s.evaluate(() => localStorage.getItem('fake')), null);
   const { DatabaseSync } = require('node:sqlite'); assert.equal(new DatabaseSync(env.DB_FILE).prepare('SELECT COUNT(*) n FROM push_phones').get().n, 0);
+  // The team sees whether alerts work, without the order. (No alert service can be reached from this test.)
+  const w = await (await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 })).newPage(); w.on('pageerror', e => errs.push(e.message)); await w.goto(`${base}/team/`); await w.getByLabel('Team code').fill('quick-team'); await w.getByRole('button', { name: 'Log in' }).click();
+  const line = w.getByText(/^Order alerts: off · last one .*: failed, the alert service did not answer$/); await line.waitFor(); await line.scrollIntoViewIfNeeded(); await w.waitForTimeout(300); await w.screenshot({ path: `${out}/${String(++n).padStart(2, '0')}-team.png` });
+  // A login ended by the server clears this phone too
+  await s.evaluate(t => { localStorage.setItem('rw.token', JSON.stringify(t)); localStorage.setItem('rw.role', '"buy"'); localStorage.setItem('rw.home', JSON.stringify({ address: 'मकान 9', landmark: '' })); localStorage.setItem('fake', '1'); }, asha);
+  await s.goto(base); await s.reload(); await s.getByRole('navigation').waitFor(); assert.match(await s.evaluate(() => localStorage.getItem('rw.home')), /मकान 9/);
+  new DatabaseSync(env.DB_FILE).prepare('DELETE FROM sessions').run(); await call('POST', '/join', { phone: '1000000070', name: 'नया' }); await s.reload(); await s.waitForFunction(() => localStorage.getItem('rw.token') === 'null' && localStorage.getItem('fake') === null); assert.doesNotMatch(await s.evaluate(() => JSON.stringify(localStorage)), /मकान 9/);
   assert.deepEqual(errs, []); console.log('Quick path and alerts passed'); await b.close(); process.exit();
 })().catch(e => { console.error(e.stack.slice(0, 900)); process.exit(1); });

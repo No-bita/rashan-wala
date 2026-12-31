@@ -8,10 +8,16 @@ import { openDb } from '../server/node-db.js';
 import { dump, load } from '../server/backup.js';
 import { serve } from './serve.js';
 
-async function setup() {
-  const sent = [], db = openDb(':memory:'), clock = { t: Math.floor(Date.now() / 864e5) * 864e5 + 6.5 * 36e5 }; // noon in India, shops are open
-  const srv = await serve(db, { adminCode: 'team-code-9', deliveryApp: true, now: () => clock.t, testWait: 0, send: async (url, o) => { sent.push({ url, ...o }); return { status: url.includes('gone') ? 410 : 201 }; } });
+async function setup({ check = true } = {}) {
+  const sent = [], stale = [], seen = new Map(), db = openDb(':memory:'), clock = { t: Math.floor(Date.now() / 864e5) * 864e5 + 6.5 * 36e5 }; // noon in India, shops are open
+  const srv = await serve(db, { adminCode: 'team-code-9', deliveryApp: true, now: () => clock.t, testWait: 0, audit: check ? url => stale.push(url) : null, send: async (url, o) => { sent.push({ url, ...o }); if (url.includes('silent')) throw new Error('no network'); return { status: url.includes('gone') ? 410 : url.includes('refuse') ? 403 : 201 }; } });
   const as = token => async (method, path, body) => {
+    const out = await ask(token, method, path, body);
+    if (method === 'GET' && out.s === 200) seen.set(token + path, [token, path]);
+    if (method !== 'GET' && check) for (const [t, p] of seen.values()) { await ask(t, 'GET', p); assert.deepEqual(stale, [], `old answer kept after ${method} ${path}`); }
+    return out;
+  };
+  const ask = async (token, method, path, body) => {
     const r = await srv.fetch('/api' + path, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: body && JSON.stringify(body) });
     return { s: r.status, ...{ d: await r.json() } };
   };
@@ -32,7 +38,7 @@ async function setup() {
   const ready = async (id, method) => { await quote(id); const t = (await asha('GET', `/orders/${id}`)).d.total; const r = await asha('POST', `/orders/${id}/approve`, { method, total: t }); await ram('POST', `/my/orders/${id}/pack`); return r; };
   return { sent, db, clock, login, codes, team, as, anon, ram, gupta, asha, imran, helper, code, place, quote, ready, end: () => srv.close() };
 }
-const run = (name, fn) => test(name, async () => { const c = await setup(); try { await fn(c); } finally { c.end(); } });
+const run = (name, fn, o) => test(name, async () => { const c = await setup(o); try { await fn(c); } finally { c.end(); } });
 
 run('compare ranks fuller basket first, then cheaper', async ({ asha }) => {
   const both = (await asha('POST', '/match', { lines: [{ productId: 1, qty: 1 }, { productId: 2, qty: 1 }] })).d;
@@ -93,8 +99,8 @@ run('a sent bill can be corrected until the customer approves it', async ({ asha
   assert.equal((await quote(id, { price: 1000 })).s, 409, 'fixed once approved'); assert.equal((await asha('GET', `/orders/${id}`)).d.total, 50000);
 });
 
-run('khata: a repeated save counts once, and an entry can be corrected to the right amount', async ({ asha, ram }) => {
-  await ram('POST', '/my/khata', { phone: '9000000077', name: 'Geeta', limit: 50000 }); const mine = async () => (await ram('GET', '/my/khata')).d.find(k => k.name === 'Geeta'), cid = (await mine()).customer_id;
+run('khata: a repeated save counts once, and an entry can be corrected to the right amount', async ({ gupta, asha, ram }) => {
+  await ram('POST', '/my/khata', { phone: '9000000077', name: 'Geeta', limit: 50000 }); const cid = (await ram('GET', '/my/khata')).d.find(k => k.name === 'Geeta').customer_id, mine = async () => (await ram('GET', `/my/khata/${cid}`)).d; assert.equal((await gupta('GET', `/my/khata/${cid}`)).s, 404, 'only this shop'); assert.equal('entries' in (await ram('GET', '/my/khata')).d[0], false);
   const add = (kind, amount, key) => ram('POST', `/my/khata/${cid}/entries`, { kind, amount, key }), fix = (id, amount) => ram('POST', `/my/khata/entries/${id}/resolve`, { reverse: true, amount });
   assert.equal((await add('udhar', 40000, 'a')).s, 200); assert.equal((await add('udhar', 40000, 'a')).s, 200, 'repeat is fine, even near the limit'); assert.equal((await mine()).due, 40000);
   assert.equal((await add('udhar', 5000, 'a')).s, 409); assert.equal((await add('payment', 10000, 'b')).s, 200); await add('payment', 10000, 'b'); assert.equal((await mine()).due, 30000);
@@ -176,6 +182,51 @@ run('an alert says the order number and item count, never who ordered', async ({
   const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: await crypto.subtle.importKey('raw', theirs, E, false, []) }, me.privateKey, 256)), ikm = await kdf(auth, shared, new Uint8Array([...enc.encode('WebPush: info\0'), ...mine, ...theirs]), 32);
   const key = await crypto.subtle.importKey('raw', await kdf(salt, ikm, enc.encode('Content-Encoding: aes128gcm\0'), 16), 'AES-GCM', false, ['decrypt']), plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: await kdf(salt, ikm, enc.encode('Content-Encoding: nonce\0'), 12) }, key, b.slice(86)));
   assert.deepEqual(JSON.parse(new TextDecoder().decode(plain.slice(0, -1))), { title: 'नया ऑर्डर आया है', body: `ऑर्डर ${id} · 1 सामान`, url: `/now/${id}`, tag: `order-${id}` });
+});
+
+run('hundreds of mixed actions by many people never leave an old answer behind', async ({ team, ram, gupta, asha, imran, clock }) => {
+  let x = 7; const pick = l => l[(x = x * 48271 % 2147483647) % l.length], shops = [[ram, 1], [gupta, 2]], buyers = [asha, imran]; let n = 0, done = 0;
+  for (const [s] of shops) for (const phone of ['1000000011', '1000000012']) await s('POST', '/my/khata', { phone, name: 'C', limit: 300000 });
+  const look = async () => { for (const [s] of shops) for (const p of ['/me', '/my/orders', '/my/items', '/my/khata']) { const { d } = await s('GET', p); if (p === '/my/khata') for (const k of d) await s('GET', `/my/khata/${k.customer_id}`); }
+    for (const c of buyers) { for (const p of ['/me', '/shops', '/shops/1', '/shops/2', '/find?q=atta', '/khata']) await c('GET', p); for (const o of (await c('GET', '/orders')).d.slice(0, 4)) await c('GET', `/orders/${o.id}`); } };
+  const act = async () => { const [s, id] = pick(shops), c = pick(buyers), os = (await s('GET', '/my/orders')).d, mine = (await c('GET', '/orders')).d, open = os.filter(o => ['placed', 'quoted', 'approved', 'packed'].includes(o.status)), go = pick(open.length ? open : [null]), done1 = os.find(o => o.no_code), whose = o => o.customer.phone === '1000000011' ? asha : imran, who = go && whose(go), m = pick(mine.length ? mine : [null]), k = pick((await s('GET', '/my/khata')).d), e = pick((await s('GET', `/my/khata/${k.customer_id}`)).d.entries.concat({ id: 0 })), i = pick((await s('GET', '/my/items')).d.items);
+    return pick([
+      () => c('POST', '/orders', { key: `r${++n}`, shopId: id, lines: [{ productId: 1, qty: 1 }], fulfilment: 'pickup' }), () => c('POST', '/orders', { key: `r${++n}`, shopId: id, lines: [{ productId: 1, qty: 1 }, { productId: 2, qty: 1 }], askMissing: true, fulfilment: 'pickup' }),
+      ...Array(5).fill(() => go && { placed: () => s('POST', `/my/orders/${go.id}/quote`, { lines: go.lines.map((l, j) => ({ id: l.id, qty: 1, price: 9000, available: !j || pick([true, false]), finished: true })) }), quoted: () => who('POST', `/orders/${go.id}/approve`, { method: pick(['cash', 'khata']), total: go.total }), approved: () => s('POST', `/my/orders/${go.id}/pack`), packed: () => s('POST', `/my/orders/${go.id}/handover`, { method: go.method, noCode: true }) }[go.status]()),
+      () => done1 && whose(done1)('POST', `/orders/${done1.id}/not-received`, { received: pick([true, false]) }), () => m && c('POST', `/orders/${m.id}/cancel`), () => go && s('POST', `/my/orders/${go.id}/cancel`, { reason: 'x' }),
+      () => s('POST', `/my/khata/${k.customer_id}/entries`, { kind: pick(['udhar', 'payment']), amount: 20000 }), () => s('PUT', `/my/khata/${k.customer_id}`, { status: pick(['approved', 'stopped']), limit: pick([10000, 300000]) }), () => c('POST', `/khata/entries/${e.id}/flag`, { note: 'x' }), () => s('POST', `/my/khata/entries/${e.id}/resolve`, { reverse: pick([true, false]) }),
+      () => s('PATCH', `/my/items/${i.id}`, { price: pick([25000, 26000]) }), () => s('PATCH', `/my/items/${i.id}`, { inStock: true }), () => s('POST', '/my/open', { open: true }), () => c('PATCH', '/me', { name: pick(['A', 'B']) }), () => c('PUT', '/me/location', { lat: 25 + n / 1000, lng: 87, accuracy: 10 }), () => team('POST', `/team/reports/${m?.id || done1?.id || 0}/close`),
+    ])(); };
+  await look(); // one bill that also marks an item finished, so the shop's page, list and search must all change
+  const first = (await asha('POST', '/orders', { key: 'first', shopId: 1, lines: [{ productId: 1, qty: 1 }, { productId: 2, qty: 1 }], fulfilment: 'pickup' })).d.id, fl = (await ram('GET', '/my/orders')).d.find(o => o.id === first).lines;
+  assert.equal((await ram('POST', `/my/orders/${first}/quote`, { lines: fl.map((l, j) => ({ id: l.id, qty: 1, price: 9000, available: !j, finished: true })) })).s, 200);
+  for (let i = 0; i < 130; i++) { clock.t += 1000; const r = await act(); if (r?.s === 200) done++; if (i % 20 === 0) await look(); }
+  assert.ok(done > 80, `only ${done} went through`); const all = (await ram('GET', '/my/orders')).d.concat((await gupta('GET', '/my/orders')).d); for (const st of ['done', 'cancelled']) assert.ok(all.some(o => o.status === st), st); assert.ok(all.some(o => o.method === 'khata'));
+});
+
+run('one shop\'s changes do not make the others be read again', async ({ db, ram, gupta, asha, imran }) => {
+  let reads = 0; const real = db.prepare.bind(db); db.prepare = sql => { reads++; return real(sql); }; const cost = async (who, p) => { reads = 0; await who('GET', p); return reads; };
+  for (const [w, p] of [[gupta, '/my/orders'], [gupta, '/my/items'], [imran, '/orders'], [ram, '/my/orders'], [ram, '/my/items'], [ram, '/me']]) { assert.ok(await cost(w, p) > 0); assert.equal(await cost(w, p), 0, p); }
+  await asha('POST', '/orders', { key: 'only-ram', shopId: 1, lines: [{ productId: 1, qty: 1 }], fulfilment: 'pickup' });
+  assert.ok(await cost(ram, '/my/orders') > 0); for (const [w, p] of [[gupta, '/my/orders'], [gupta, '/my/items'], [imran, '/orders'], [ram, '/my/items'], [ram, '/me']]) assert.equal(await cost(w, p), 0, p);
+  await ram('POST', '/my/open', { open: false }); assert.ok(await cost(gupta, '/my/orders') > 0, 'an unlisted change forgets everything');
+}, { check: false });
+
+run('a login ends after 90 days without use, and use keeps it going', async ({ login, clock, db }) => {
+  const day = 864e5, a = await login('1000000031'), b = await login('1000000032'); await a('GET', '/me'); await b('GET', '/me');
+  for (let i = 0; i < 3; i++) { clock.t += 60 * day; assert.equal((await a('GET', '/me')).s, 200, `use ${i}`); if (i === 0) assert.equal((await b('GET', '/me')).s, 200); }
+  assert.equal((await b('GET', '/me')).s, 401); clock.t += 90 * day + 1000; assert.equal((await a('GET', '/me')).s, 401);
+  await login('1000000033'); assert.equal(db.prepare('SELECT COUNT(*) n FROM sessions').get().n, 1, 'old logins are removed');
+}, { check: false });
+
+run('the team sees how the last alert went, and nothing about the order', async ({ team, ram, db, anon }) => {
+  const keys = { p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg' }, at = async () => { const s = (await team('GET', '/team')).d.shops.find(x => x.id === 1); return [s.alert_phones, s.alert_result]; };
+  assert.deepEqual(await at(), [0, null]);
+  for (const [name, want] of [['fine', [1, 'accepted']], ['refuse', [1, 'refused 403']], ['silent', [1, 'no answer']], ['gone', [0, 'phone gone']]]) {
+    db.prepare('DELETE FROM push_phones').run(); db.prepare('DELETE FROM push_last').run(); db.prepare('DELETE FROM login_tries').run(); assert.equal((await ram('POST', '/my/alerts', { phone: { endpoint: `https://fcm.googleapis.com/fcm/send/${name}`, keys }, site: 'https://app.example' })).s, 200); await ram('POST', '/my/alerts/test');
+    for (let i = 0; i < 100 && !(await at())[1]; i++) await new Promise(r => setTimeout(r, 10)); assert.deepEqual(await at(), want); }
+  assert.deepEqual(Object.keys(db.prepare('SELECT * FROM push_last').get()), ['user_id', 'at', 'result']);
+  const phone = db.prepare('SELECT phone p FROM users WHERE id=(SELECT owner_id FROM shops WHERE id=1)').get().p; await ram('POST', '/my/alerts', { phone: { endpoint: 'https://fcm.googleapis.com/fcm/send/x', keys }, site: 'https://app.example' }); await team('POST', '/team/codes', { phone }); assert.equal((await at())[0], 0, 'a new code also stops alerts on old phones');
 });
 
 run('people cannot see or change what is not theirs', async ({ asha, imran, gupta, ram, helper, anon, place }) => {
@@ -346,7 +397,7 @@ run('sample data adds up, moves through every step, and never wipes a real perso
   const bill = (await rahul('GET', '/orders')).d.find(o => o.status === 'quoted'), k0 = (await rahul('GET', '/khata')).d[0]; assert.ok(k0.due > 0);
   assert.equal((await rahul('POST', `/orders/${bill.id}/approve`, { method: 'khata', total: bill.total })).s, 200); assert.equal((await shop('POST', `/my/orders/${bill.id}/pack`)).s, 200);
   const bag = (await mohan('GET', '/orders')).d.find(o => o.status === 'packed'); assert.match(bag.code, /^\d{4}$/); assert.equal((await shop('POST', `/my/orders/${bag.id}/handover`, { code: bag.code, method: 'khata' })).s, 200);
-  const ks = (await shop('GET', '/my/khata')).d; assert.equal(ks.filter(k => k.status === 'requested').length, 1); assert.equal(ks.flatMap(k => k.entries).filter(e => e.flag === 'open').length, 1);
+  const ks = (await shop('GET', '/my/khata')).d; assert.equal(ks.filter(k => k.status === 'requested').length, 1); assert.equal(ks.reduce((n, k) => n + k.open, 0), 1);
   assert.equal((await team('POST', '/team/demo', { again: true })).s, 200, 'can start again'); assert.equal((await rahul('GET', '/orders')).s, 401, 'old logins end'); assert.equal((await team('GET', '/team')).s, 200);
   await anon('POST', '/join', { name: 'Real', phone: '9000000001' }); assert.equal((await team('POST', '/team/demo', { again: true })).s, 409); assert.equal((await team('GET', '/team')).d.shops.length, 4);
 });
