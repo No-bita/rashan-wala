@@ -3,7 +3,7 @@
 const { chromium } = require('playwright'), { spawn, execFileSync } = require('child_process'), fs = require('fs'), os = require('os'), path = require('path'), assert = require('assert');
 const out = process.argv[2], root = path.resolve(__dirname, '..'), base = 'http://localhost:4402', quiet = '--disable-warning=ExperimentalWarning';
 const env = { ...process.env, DB_FILE: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'rw-')), 'a.db'), PORT: '4402', SHOP_CODE: 'cholesamosa', TEAM_CODE: 'quick-team' };
-fs.mkdirSync(out, { recursive: true }); execFileSync('node', [quiet, 'server/demo.js', '--json', '--no-orders'], { cwd: root, env });
+fs.mkdirSync(out, { recursive: true }); execFileSync('node', [quiet, 'test/sample.js', '--json', '--no-orders'], { cwd: root, env });
 const srv = spawn('node', [quiet, 'server/index.js'], { cwd: root, env, stdio: 'ignore' }); process.on('exit', () => srv.kill());
 const call = async (method, p, body, token = '') => { const r = await fetch(`${base}/api${p}`, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: body && JSON.stringify(body) }), d = await r.json(); if (!r.ok) throw new Error(`${p} ${r.status} ${JSON.stringify(d)}`); return d; };
 (async () => {

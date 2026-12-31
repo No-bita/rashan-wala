@@ -17,7 +17,7 @@ export const localities = [
   ['gandhi-chowk', 'Gandhi Chowk, Katihar', 'गांधी चौक, कटिहार', '854113'],
   ['bazaar-chowk', 'Bazaar Chowk, Katihar', 'बाज़ार चौक, कटिहार', '854113'],
 ];
-// [category, English, Hindi, size, sample price in rupees (demo shops only)]
+// [category, English, Hindi, size, sample price in rupees (checks only)]
 export const products = [
   ['staples', 'Aashirvaad Shudh Chakki Atta', 'आशीर्वाद शुद्ध चक्की आटा', '5 kg', 270],
   ['staples', 'Aashirvaad Shudh Chakki Atta', 'आशीर्वाद शुद्ध चक्की आटा', '10 kg', 520],

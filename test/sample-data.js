@@ -1,7 +1,8 @@
+// Only for the checks in this folder; never part of the app that goes online.
 // Made-up shops, people, orders and khata for an EMPTY database. Phone numbers start with 1,
 // which no Indian mobile number does, so nobody real can be called by accident.
-import { addUser } from './db.js';
-import { products } from './catalog.js';
+import { addUser } from '../server/db.js';
+import { products } from '../server/catalog.js';
 
 export function fillDemo(db, now, orders = true) {
   const people = [], person = (phone, name) => { const id = addUser(db, phone, name, now); people.push([phone, id]); return id; };
@@ -68,10 +69,4 @@ function fillOrders(db, now, [gupta, ram, annapurna], rahul, person) {
   order(annapurna, seema, 4 * MIN, 'placed', null, [['Tata Salt', '1 kg', 1]], { pickup: true });
   // A few finished items on the shelf
   run(`UPDATE items SET in_stock=0 WHERE shop_id=? AND product_id IN (SELECT product_id FROM items WHERE shop_id=? ORDER BY product_id DESC LIMIT 2)`, gupta, gupta);
-}
-
-// Empties everything people have added, ready for fresh samples.
-export function clearAll(db) {
-  db.exec(`PRAGMA defer_foreign_keys = ON; DELETE FROM push_phones; DELETE FROM push_last; DELETE FROM shop_activity; DELETE FROM khata_entries; DELETE FROM khata; DELETE FROM order_events; DELETE FROM order_lines; DELETE FROM orders;
-    DELETE FROM items; DELETE FROM sessions WHERE user_id IS NOT NULL OR delivery_shop_id IS NOT NULL; DELETE FROM access_requests; DELETE FROM login_tries; DELETE FROM shops; DELETE FROM users; DELETE FROM products WHERE starter=0`);
 }

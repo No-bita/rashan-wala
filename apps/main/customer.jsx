@@ -1,6 +1,6 @@
 import { matches, prepare, words } from '../../shared/search.js';
 import { useContext, useEffect, useRef, useState } from 'react';
-import { Banknote, Check, ChevronRight, CircleCheck, ClipboardList, Clock, Globe, House, LocateFixed, MapPin, NotebookText, Phone, Plus, ReceiptText, ShieldCheck, ShoppingBasket, Smartphone, Store, UserRound, X } from 'lucide-react';
+import { Banknote, Check, ChevronRight, CircleCheck, ClipboardList, Clock, Globe, House, LocateFixed, MapPin, NotebookText, Phone, Plus, ReceiptText, ShoppingBasket, Smartphone, Store, UserRound, X } from 'lucide-react';
 import { Btn, Field, Form, LangPick, Note, Pack, Sheet, State, Stepper, Sure, day, far, hoursOf, landmarkOf, locate, mapsLink, methodName, nameOf, placeName, pop, rs, shopName, sizeOf, t, toast, useAlert, usePop, when } from '../../shared/core.jsx';
 import { Me, STATUS, address, api, basket, clearBasket, count, editBasket, go, role, setQty, signOut, spot, token, useLive, useRoute } from './session.js';
 import { nearest } from '../../shared/near.js';
@@ -10,7 +10,8 @@ import { Entry } from './khata.jsx';
 import { Invite } from './invite.jsx';
 
 const OVER = ['done', 'cancelled', 'rejected'];
-const OpenTag = ({ s }) => <span className={`tag ${s.is_open ? 'ok' : ''}`}>{s.is_open ? t('Open now') : t('Closed now')}</span>;
+// Open is the normal state, so only a closed shop gets a tag.
+const ClosedTag = ({ s }) => s.is_open ? null : <span className="tag">{t('Closed now')}</span>;
 const CallShop = ({ s }) => <a className="btn line" href={`tel:${s.phone}`}><Phone size={20} />{t('Call the shop')}</a>;
 
 export function Customer() {
@@ -61,7 +62,7 @@ function Home() {
       {none && <p className="quiet">{t('Nothing found. Open a shop and type what you need in the basket.')}</p>}
       {(!s || shown.length > 0) && <h2>{s && !none || !home && !at || shown[0]?.distance > 50_000 ? t('Shops') : t('Shops near you')}</h2>}
       {!s && !shown.length && <Note Icon={Store} text={t('No shops here yet.')} />}
-      {shown.map(x => <button className="card shop" key={x.id} onClick={() => go(`/shop/${x.id}`)}><i className={`ic lg ${x.is_open ? '' : 'off'}`}><Store size={30} /></i><div className="grow"><h3>{shopName(x)}</h3><p className="where">{placeName(x)}</p><small>{x.distance !== null && `${far(x.distance)} · `}{x.delivers ? t('Delivers home') : t('Pick up only')}</small><div className="tg"><OpenTag s={x} /><span className="tag white"><ShieldCheck size={15} />{t('Verified')}</span></div></div><ChevronRight /></button>)}
+      {shown.map(x => <button className="card shop" key={x.id} onClick={() => go(`/shop/${x.id}`)}><i className={`ic lg ${x.is_open ? '' : 'off'}`}><Store size={30} /></i><div className="grow"><h3>{shopName(x)}</h3><p className="where">{placeName(x)}</p><small>{x.distance !== null && `${far(x.distance)} · `}{x.delivers ? t('Delivers home') : t('Pick up only')}</small>{!x.is_open && <div className="tg"><ClosedTag s={x} /></div>}</div><ChevronRight /></button>)}
       {!s && !me.shop && <Btn kind="text" onClick={() => role.set('shop')}><Store size={20} />{t('Do you have a shop?')}</Btn>}
     </State></main>
     {count(b) > 0 && <div className="dock"><Btn onClick={() => go('/basket')}><ShoppingBasket size={22} />{t('View basket: {n} items', { n: count(b) })}</Btn></div>}</>;
@@ -75,7 +76,7 @@ export function Storefront({ id, find, preview }) {
   const add = i => b.shop && !here ? setSwap(i) : setQty(shop, i.id, 1);
   return <><Top back={preview ? '/shop' : '/'} title={shop ? shopName(shop) : b.shop?.id === Number(id) ? shopName(b.shop) : ''} sub={shop && `${landmarkOf(shop)}, ${placeName(shop)}`} right={shop?.phone && <a className="icon grey" aria-label={t('Call the shop')} href={`tel:${shop.phone}`}><Phone size={22} /></a>} />
     <main className="main has-foot"><State live={live}>{shop && <>
-      {preview && <p className="card gold">{t('This is how customers see your shop.')}</p>}<div className="tg"><OpenTag s={shop} /><span className="tag white"><Clock size={15} />{hoursOf(shop)}</span><span className="tag white">{shop.delivers ? t('Delivers home') : t('Pick up only')}</span></div>
+      {preview && <p className="card gold">{t('This is how customers see your shop.')}</p>}<div className="tg"><ClosedTag s={shop} /><span className="tag white"><Clock size={15} />{hoursOf(shop)}</span><span className="tag white">{shop.delivers ? t('Delivers home') : t('Pick up only')}</span></div>
       <SearchBox q={q} set={setQ} label={t('Search in this shop')} /><Cats cat={cat} set={setCat} only={new Set(items.map(i => i.category_id))} />
       {!items.length ? <p className="quiet">{t('This shop has not added items yet.')}</p> : !list.length ? <><p className="quiet">{t('Not found here. Type it in the basket and the shop will check.')}</p>{n > 0 && <Btn kind="line" onClick={() => go('/basket')}>{t('Type what you need')}</Btn>}</> :
         <div className="rows">{list.map(p => <div className="row" key={p.id}><Pack p={p} /><div className="grow"><h3>{nameOf(p)}</h3><small>{sizeOf(p)}</small><span className="amt">{rs(p.price)}</span></div>{!p.in_stock ? <span className="tag">{t('Finished')}</span> : preview ? null : lines[p.id] ? <Stepper qty={lines[p.id]} set={v => setQty(shop, p.id, v)} /> : <Btn kind="small" aria-label={`${t('Add')}: ${nameOf(p)} ${sizeOf(p)}`} onClick={() => add(p)}><Plus size={18} />{t('Add')}</Btn>}</div>)}</div>}

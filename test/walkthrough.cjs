@@ -7,15 +7,15 @@ fs.mkdirSync(out, { recursive: true });
 const cloud = !!process.env.CLOUD, tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rw-')), quiet = '--disable-warning=ExperimentalWarning';
 const env = { ...process.env, DB_FILE: path.join(tmp, 'w.db'), PORT, TEAM_CODE: 'walkthrough-team', SHOP_CODE: 'cholesamosa' };
 if (cloud) fs.writeFileSync(path.join(tmp, 'vars'), 'TEAM_CODE=walkthrough-team\n');
-let codes = cloud ? {} : JSON.parse(execFileSync('node', [quiet, 'server/demo.js', '--json', '--no-orders'], { cwd: root, env }));
-const server = cloud ? spawn('node', ['node_modules/wrangler/bin/wrangler.js', 'dev', '--port', PORT, '--inspector-port', '9312', '--persist-to', tmp, '--env-file', path.join(tmp, 'vars'), '--show-interactive-dev-session=false'], { cwd: root, env, stdio: ['ignore', fs.openSync(path.join(tmp, 'log'), 'w'), 'inherit'] })
+let codes = cloud ? {} : JSON.parse(execFileSync('node', [quiet, 'test/sample.js', '--json', '--no-orders'], { cwd: root, env }));
+const server = cloud ? spawn('node', ['node_modules/wrangler/bin/wrangler.js', 'dev', '-c', 'test/cloudflare/site.jsonc', '--port', PORT, '--inspector-port', '9312', '--persist-to', tmp, '--env-file', path.join(tmp, 'vars'), '--show-interactive-dev-session=false'], { cwd: root, env, stdio: ['ignore', fs.openSync(path.join(tmp, 'log'), 'w'), 'inherit'] })
   : spawn('node', [quiet, 'server/index.js'], { cwd: root, env, stdio: 'ignore' });
 process.on('exit', () => server.kill());
 const seed = async () => {
   for (let i = 0; ; i++) try { if ((await fetch(base + '/api/me')).ok) break; throw 0; } catch (e) { if (i > 120) throw new Error('Server did not start: ' + (cloud ? fs.readFileSync(path.join(tmp, 'log'), 'utf8') : '')); await new Promise(r => setTimeout(r, 500)); }
   if (!cloud) return;
   const post = async (p, body, token) => { const r = await fetch(base + '/api' + p, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(body) }), d = await r.json(); assert.ok(r.ok, `${p}: ${d.error}`); return d; };
-  const { token } = await post('/team/login', { code: 'walkthrough-team' }); await post('/team/demo', { orders: false }, token);
+  const { token } = await post('/team/login', { code: 'walkthrough-team' }); await post('/fill-samples', {}, token);
   for (const n of ['1', '2', '3', '4', '11', '12']) { const phone = '10000000' + n.padStart(2, '0'); codes[phone] = (await post('/team/codes', { phone }, token)).code; }
 };
 (async () => {

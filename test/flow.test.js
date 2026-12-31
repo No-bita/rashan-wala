@@ -7,6 +7,7 @@ import { addUser, giveCode } from '../server/db.js';
 import { openDb } from '../server/node-db.js';
 import { dump, load } from '../server/backup.js';
 import { serve } from './serve.js';
+import { fillDemo } from './sample-data.js';
 
 async function setup({ check = true } = {}) {
   const sent = [], stale = [], seen = new Map(), db = openDb(':memory:'), clock = { t: Math.floor(Date.now() / 864e5) * 864e5 + 6.5 * 36e5 }; // noon in India, shops are open
@@ -387,8 +388,10 @@ run('one shared shopkeeper code opens any number, only on the shop side', async 
   assert.deepEqual([me.by_code, me.user.name, me.shop], [true, '', null]); srv.close();
 });
 
-run('sample data adds up, moves through every step, and never wipes a real person', async ({ team, anon, as }) => {
-  assert.equal((await team('POST', '/team/demo', {})).s, 409, 'asks first'); assert.equal((await team('POST', '/team/demo', { again: true })).s, 200);
+test('sample data adds up and moves through every step', async () => {
+  const db = openDb(':memory:'), now = Math.floor(Date.now() / 864e5) * 864e5 + 6.5 * 36e5; db.transaction(() => fillDemo(db, now)); const srv = await serve(db, { adminCode: 'team-code-9', now: () => now });
+  const as = token => async (method, p, body) => { const r = await srv.fetch('/api' + p, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: body && JSON.stringify(body) }); return { s: r.status, d: await r.json() }; }, anon = as(''), team = as((await anon('POST', '/team/login', { code: 'team-code-9' })).d.token);
+  assert.equal((await team('POST', '/team/demo', { again: true })).s, 404, 'nothing online can wipe the data');
   const cust = async p => as((await anon('POST', '/join', { name: 'x', phone: p })).d.token), rahul = await cust('1000000011'), mohan = await cust('1000000013'), t = (await team('GET', '/team')).d;
   assert.deepEqual([t.shops.length, t.people.length], [4, 8]);
   const shop = as((await anon('POST', '/login', { phone: '1000000001', code: (await team('POST', '/team/codes', { phone: '1000000001' })).d.code })).d.token), list = async () => (await shop('GET', '/my/orders')).d;
@@ -398,8 +401,7 @@ run('sample data adds up, moves through every step, and never wipes a real perso
   assert.equal((await rahul('POST', `/orders/${bill.id}/approve`, { method: 'khata', total: bill.total })).s, 200); assert.equal((await shop('POST', `/my/orders/${bill.id}/pack`)).s, 200);
   const bag = (await mohan('GET', '/orders')).d.find(o => o.status === 'packed'); assert.match(bag.code, /^\d{4}$/); assert.equal((await shop('POST', `/my/orders/${bag.id}/handover`, { code: bag.code, method: 'khata' })).s, 200);
   const ks = (await shop('GET', '/my/khata')).d; assert.equal(ks.filter(k => k.status === 'requested').length, 1); assert.equal(ks.reduce((n, k) => n + k.open, 0), 1);
-  assert.equal((await team('POST', '/team/demo', { again: true })).s, 200, 'can start again'); assert.equal((await rahul('GET', '/orders')).s, 401, 'old logins end'); assert.equal((await team('GET', '/team')).s, 200);
-  await anon('POST', '/join', { name: 'Real', phone: '9000000001' }); assert.equal((await team('POST', '/team/demo', { again: true })).s, 409); assert.equal((await team('GET', '/team')).d.shops.length, 4);
+  srv.close();
 });
 
 run('a long history shortens the shop list, but never hides unfinished or unpaid orders', async ({ db, ram, asha, place, clock }) => {

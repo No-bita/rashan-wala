@@ -8,7 +8,7 @@
   "scripts": {
     "build": "vite build apps/main -c vite.config.js && vite build apps/team -c vite.config.js && vite build apps/delivery -c vite.config.js",
     "start": "node --disable-warning=ExperimentalWarning server/index.js",
-    "demo": "node --disable-warning=ExperimentalWarning server/demo.js",
+    "sample": "node --disable-warning=ExperimentalWarning test/sample.js",
     "report": "node --disable-warning=ExperimentalWarning server/report.js",
     "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
     "build:site": "npm run build && node -e \"const f=require('fs');f.rmSync('dist/site',{recursive:true,force:true});f.cpSync('dist/main','dist/site',{recursive:true});f.cpSync('dist/team','dist/site/team',{recursive:true})\"",
@@ -28,8 +28,6 @@
     "vite": "^8.4.5"
   },
   "devDependencies": {
-    "@noble/hashes": "^2.5.1",
-    "sql.js": "^1.17.0",
     "wrangler": "^4.177.0"
   }
 }

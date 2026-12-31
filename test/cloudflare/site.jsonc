@@ -1,0 +1,6 @@
+{
+  "name": "rashan-wala-site-check", "main": "site.js", "compatibility_date": "2026-12-01", "compatibility_flags": ["nodejs_compat"], "send_metrics": false,
+  "vars": { "SHOP_CODE": "cholesamosa" },
+  "assets": { "directory": "../../dist/site" }, "durable_objects": { "bindings": [{ "name": "STORE", "class_name": "Store" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Store"] }]
+}

@@ -3,7 +3,7 @@
 const { chromium } = require('playwright'), { spawn, execFileSync } = require('child_process'), fs = require('fs'), os = require('os'), path = require('path'), assert = require('assert');
 const out = process.argv[2], root = path.resolve(__dirname, '..'), base = 'http://localhost:4400', quiet = '--disable-warning=ExperimentalWarning';
 const env = { ...process.env, DB_FILE: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'rw-')), 'a.db'), PORT: '4400', SHOP_CODE: 'cholesamosa', TEAM_CODE: 'closing-team' };
-fs.mkdirSync(out, { recursive: true }); execFileSync('node', [quiet, 'server/demo.js', '--json', '--no-orders'], { cwd: root, env });
+fs.mkdirSync(out, { recursive: true }); execFileSync('node', [quiet, 'test/sample.js', '--json', '--no-orders'], { cwd: root, env });
 const srv = spawn('node', [quiet, 'server/index.js'], { cwd: root, env, stdio: 'ignore' }); process.on('exit', () => srv.kill());
 const call = async (method, url, token, body) => { const r = await fetch(`${base}/api${url}`, { method, headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) }, body: body && JSON.stringify(body) }); assert.ok(r.ok, url); return r.json(); };
 const half = h => { const d = new Date(Date.now() + 19_800_000 + h * 36e5); return `${d.toISOString().slice(11, 13)}:00`; }; // the India hour, h hours from now
@@ -24,6 +24,8 @@ const half = h => { const d = new Date(Date.now() + 19_800_000 + h * 36e5); retu
 
   // What a customer sees outside the hours (real time)
   await hours(half(3), half(6)); const c = await phone(buyer, 'buy'); await at(c, '/shop/1'); await c.getByText('अभी बंद है').first().waitFor(); await shot(c, 'customer-closed');
+  // On the list only the closed shop is marked, and it comes after the open ones
+  await at(c, '/'); const cards = c.locator('.card.shop'); await cards.first().waitFor(); const texts = await cards.allInnerTexts(); assert.ok(texts.length > 1); assert.match(texts.find(x => /गुप्ता/.test(x)), /अभी बंद है/); assert.doesNotMatch(texts.join(), /जाँची हुई|अभी खुली है/); { const shut = texts.map(x => /अभी बंद है/.test(x)); assert.deepEqual(shut, [...shut].sort((a, b) => a - b)); } await shot(c, 'list-closed');
   await hours('00:00', '00:00'); const item = (await call('GET', '/shops/1', buyer)).items[0];
   const packed = async key => { const id = (await call('POST', '/orders', buyer, { key, shopId: 1, lines: [{ productId: item.id, qty: 1 }], fulfilment: 'pickup' })).id; await call('POST', `/my/orders/${id}/quote`, shop, { lines: (await call('GET', `/orders/${id}`, buyer)).lines.map(l => ({ id: l.id, available: true, qty: 1, price: 5000 })) }); await call('POST', `/orders/${id}/approve`, buyer, { method: 'cash', total: 5000 }); await call('POST', `/my/orders/${id}/pack`, shop); return id; };
   // Wrong codes count down, then lock; the shop can still finish, and both sides see how

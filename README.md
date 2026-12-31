@@ -1,16 +1,16 @@
-# Rashan-Wala prototype
+# Rashan-Wala
 
 One app for customers and shopkeepers, plus a small team page. One server, one SQLite file. The delivery app is parked until v2 and switched off.
 
     npm install
     npm run build
-    npm run demo      # made-up shops and people, only into an empty database. Prints each person's login code once
+    npm run sample    # made-up shops and people, only into an empty database. Prints each person's login code once
     TEAM_CODE=choose-your-own npm start
 
 - App: http://localhost:4000/
 - Team page: http://localhost:4000/team/ (approve shops, give login codes, add Hindi names)
 
-Needs Node 22.19 or newer. A database made by the first version will not open; run the demo again on a new file.
+Needs Node 22.19 or newer. A database made by the first version will not open; start with a new file.
 
 Shopkeepers: Dashboard, My items, Orders and My shop, with khata opened from the Dashboard.
 
@@ -31,7 +31,7 @@ The same server and rules run on Cloudflare's free plan. `worker/index.js` is th
 
 - Try it on this computer: put `TEAM_CODE=choose-your-own` in a file called `.dev.vars`, then `npm run build:site` and `npm run cloud`.
 - Put it online: `npm run deploy` from the owner's own Cloudflare login, then `npx wrangler secret put TEAM_CODE`. Until that is set, nobody can open the team page.
-- First run: open `/team/`, press **Add sample data**. **Start again** there wipes everything and refills it, but only while every phone number starts with 1.
+- First run: open `/team/`. Shops and customers appear there as they join. No sample data goes online.
 - Free plan: 100,000 requests a day. Open screens check orders every 8 seconds and everything else once a minute.
 - `npm run report` works on a local database only. For the online one, load a backup first.
 
@@ -43,8 +43,8 @@ On an ordinary server, use https, set `TEAM_CODE`, and pass `behindProxy: true` 
 
 To add another category, extend `server/catalog.js`. Orders and khata do not depend on it. Localities are in the same file.
 
-## Offline test APK
-`phone/` packs the same screens and server code into one Android app that runs without internet, on sample data kept on that phone. Orders never reach another phone. The dark bar at the top (test APK only) switches between people. `phone/build-apk.sh` says what it needs; never put the signing key in GitHub. `node test/order.cjs <folder for pictures>` follows one item from the shop's shelf to a completed order.
+## Browser checks
+`node test/order.cjs <folder for pictures>` follows one item from the shop's shelf to a completed order.
 
 `node test/location.cjs <folder for pictures>` checks giving, refusing and failing to get the phone's location.
 
@@ -54,4 +54,4 @@ To add another category, extend `server/catalog.js`. Orders and khata do not dep
 
 `node test/busy.cjs <folder for pictures>` checks a busy counter: repeating bell, order of orders, double taps, kept bills, search.
 
-Check the APK with `node test/phone.cjs <folder for pictures>`.
+`node test/quick.cjs <folder for pictures>` checks the shopkeeper's shortest path, alerts and ended logins.
