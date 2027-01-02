@@ -1,0 +1,51 @@
+# Rashan-Wala
+
+> Rashan-Wala is a phone app for ordering groceries from nearby kirana shops in and around Katihar, India. It is made for people with little app experience, so Hindi is the main language. Each shop sets its own items and prices and delivers or lets customers collect. Payment (cash, UPI or khata, which is store credit) is only recorded. Every shop, person, number and price here is made up for testing.
+
+The app at / needs JavaScript. These pages are plain copies of its screens, each with a picture and its page code. They are here only while the app is being tested.
+
+- [Every screen on one page](/ui/)
+
+## Customer
+
+- [Home, first visit](/ui/01-home-first-visit): Opens the app for the first time. No login and no permission is asked.
+- [Choose your area](/ui/02-choose-your-area): Taps the area bar on the home screen. Optional.
+- [Home with location](/ui/03-home-with-location): Has shared their current location, so the nearest shop is first.
+- [Search](/ui/04-search): Types "rice" on the home screen.
+- [A closed shop](/ui/05-a-closed-shop): Opens a shop outside its opening hours.
+- [Empty basket](/ui/06-empty-basket): Opens the basket before adding anything.
+- [Inside a shop](/ui/07-inside-a-shop): Opens a shop.
+- [Shop with items added](/ui/08-shop-with-items-added): Has added three items.
+- [Basket](/ui/09-basket): Reviews the items before checkout.
+- [Checkout](/ui/10-checkout): Chooses home delivery or pickup, types the address and picks how to pay.
+- [Name and number at checkout](/ui/11-name-and-number-at-checkout): A new customer gives a name and number right before sending the first order.
+- [Login from Khata](/ui/12-login-from-khata): Opens Khata (store credit) without being logged in.
+- [Profile before login](/ui/13-profile-before-login): Opens Profile without being logged in.
+- [Orders](/ui/14-orders): A returning customer looks at their orders.
+- [Bill changed by the shop](/ui/15-bill-changed-by-the-shop): The shop changed a price and one item is finished, so the customer must approve the bill again.
+- [Finished order](/ui/16-finished-order): Looks at an order that is complete.
+- [Order being packed](/ui/17-order-being-packed): The bill is settled and the shop is packing.
+- [Order on the way](/ui/18-order-on-the-way): The order is packed. The customer checks it and gives the four-digit code on delivery.
+- [Khata](/ui/19-khata): Sees what they owe each shop.
+- [Profile](/ui/20-profile): Logged in.
+
+## Shopkeeper
+
+- [Shopkeeper login](/ui/21-shopkeeper-login): Came from "Do you have a shop?" on the home screen.
+- [No shop on this number](/ui/22-no-shop-on-this-number): Typed a number that has no shop.
+- [Ask for a code](/ui/23-ask-for-a-code): Wants to open a shop and asks the team.
+- [Buy or sell](/ui/24-buy-or-sell): This number has a shop and also shops as a customer.
+- [Shop password](/ui/25-shop-password): Chose to sell.
+- [Make a password](/ui/26-make-a-password): First login with the team's code. Asked only once.
+- [Dashboard](/ui/27-dashboard): The first screen of Gupta Kirana Store.
+- [Shop orders](/ui/28-shop-orders): All orders, oldest waiting first.
+- [New order](/ui/29-new-order): Opens an order that just came in. One item was typed by the customer and needs a price.
+- [Check items and bill](/ui/30-check-items-and-bill): Marks what is available and fills in missing prices.
+- [Hand over](/ui/31-hand-over): Types the customer's code to finish the order.
+- [My items](/ui/32-my-items): The shop's own price list.
+- [Add items](/ui/33-add-items): Picks from the usual items and sets a price.
+- [Add an own item](/ui/34-add-an-own-item): Adds an item that is not on the usual list.
+- [Shop khata](/ui/35-shop-khata): Who owes the shop, and who is asking for credit.
+- [One customer's khata](/ui/36-one-customer-s-khata): Adds credit or a payment for one customer.
+- [My shop](/ui/37-my-shop): Shop details, alerts, password and language.
+- [Edit shop](/ui/38-edit-shop): Changes the name, hours and delivery.

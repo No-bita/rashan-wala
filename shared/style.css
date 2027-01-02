@@ -144,3 +144,4 @@ html { scroll-padding:88px 0 150px; }
 .rows .lang { margin-top:10px; } b.tel { letter-spacing:.03em; font-variant-numeric:tabular-nums; } b.yes { font-size:15px; } .ic.no { background:#fdecec; color:#b42318; } .ic.no + h3 { color:#b42318; }
 .num { padding-block:4px; } .num .tel { font-size:19px; } .num .link { padding:0 2px; } .choose { width:100%; text-align:left; padding-block:18px; } .secret { position:relative; } .secret input { padding-right:56px !important; } .secret > .icon { position:absolute; right:7px; top:34px; background:none; border:0; }
 .num .tel { color:var(--ink); } .choose.mint { background:#ecfdf5; border-color:#047857; } .seller .choose.mint .ic { background:#d8f5e3; color:#047857; }
+.big.bad { background:#fdecec; color:#b42318; } .code { font-family:monospace; font-size:14px; overflow-wrap:anywhere; }

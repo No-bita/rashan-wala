@@ -1,6 +1,6 @@
 import { matches, prepare, words } from '../../shared/search.js';
 import { useContext, useEffect, useRef, useState } from 'react';
-import { Banknote, Check, ChevronRight, CircleCheck, ClipboardList, Clock, Globe, House, LocateFixed, LogOut, MapPin, NotebookText, Phone, Plus, ReceiptText, ShoppingBasket, Smartphone, Store, UserRound, X } from 'lucide-react';
+import { Banknote, Check, ChevronRight, CircleCheck, ClipboardList, Clock, Globe, House, LocateFixed, LogOut, MapPin, NotebookText, Plus, ReceiptText, ShoppingBasket, Smartphone, Store, UserRound, X } from 'lucide-react';
 import { Btn, Field, Form, hush, LangPick, Note, Pack, Sheet, State, Stepper, Sure, day, far, hoursOf, landmarkOf, locate, mapsLink, methodName, nameOf, placeName, pop, rs, shopName, sizeOf, t, toast, useAlert, usePop, when } from '../../shared/core.jsx';
 import { Me, STATUS, address, api, basket, clearBasket, count, editBasket, go, role, setQty, signOut, spot, token, useLive, useRoute } from './session.js';
 import { nearest } from '../../shared/near.js';
@@ -13,7 +13,6 @@ import { Invite } from './invite.jsx';
 const OVER = ['done', 'cancelled', 'rejected'];
 // Open is the normal state, so only a closed shop gets a tag.
 const ClosedTag = ({ s }) => s.is_open ? null : <span className="tag">{t('Closed now')}</span>;
-const CallShop = ({ s }) => <a className="btn line" href={`tel:${s.phone}`}><Phone size={20} />{t('Call the shop')}</a>;
 
 export function Customer() {
   const route = useRoute(), guest = !token.use(), [waiting, setWaiting] = useState(false);
@@ -80,7 +79,7 @@ export function Storefront({ id, find, preview }) {
   const total = stock.reduce((s, i) => s + (lines[i.id] || 0) * i.price, 0), n = here ? count(b) : 0, list = items.filter(finder(q.trim(), cat));
   const bar = usePop(b.shop?.id === Number(id) ? Object.values(b.lines).reduce((s, v) => s + v, 0) : 0);
   const add = i => b.shop && !here ? setSwap(i) : setQty(shop, i.id, 1);
-  return <><Top back={preview ? '/shop' : '/'} title={shop ? shopName(shop) : b.shop?.id === Number(id) ? shopName(b.shop) : ''} sub={shop && `${landmarkOf(shop)}, ${placeName(shop)}`} right={shop?.phone && <a className="icon grey" aria-label={t('Call the shop')} href={`tel:${shop.phone}`}><Phone size={22} /></a>} />
+  return <><Top back={preview ? '/shop' : '/'} title={shop ? shopName(shop) : b.shop?.id === Number(id) ? shopName(b.shop) : ''} sub={shop && `${landmarkOf(shop)}, ${placeName(shop)}`} />
     <main className="main has-foot"><State live={live}>{shop && <>
       {preview && <p className="card gold">{t('This is how customers see your shop.')}</p>}<div className="tg"><ClosedTag s={shop} /><span className="tag white"><Clock size={15} />{hoursOf(shop)}</span><span className="tag white">{shop.delivers ? t('Delivers home') : t('Pick up only')}</span></div>
       <SearchBox q={q} set={setQ} label={t('Search in this shop')} /><Cats cat={cat} set={setCat} only={new Set(items.map(i => i.category_id))} />
@@ -180,11 +179,10 @@ function Order({ id, reloadAll }) {
     {o.status === 'done' && <div className="card"><h3>{o.method === 'khata' ? t('{p} added to khata', { p: rs(o.total) }) : t('Paid {p} by {m}', { p: rs(o.total), m: methodName(o.method) })}</h3>{o.method !== 'khata' && <p>{o.payment_state === 'confirmed' ? t('The shop has confirmed your payment.') : o.payment_state === 'missing' ? t('The shop says this payment has not reached them. Please talk to the shop.') : t('Waiting for the shop to confirm the payment.')}</p>}</div>}
     {o.no_code > 0 && <div className="card gold"><h3>{t('Finished without your code')}</h3>{o.not_received === 1 ? <><p>{t('You said the items did not arrive. The shop and our team can see this.')}</p><Btn kind="line" onClick={() => post('not-received', { received: true })}>{t('I got the items now')}</Btn></>
       : o.not_received === 2 ? <p>{t('You said the items did not arrive. Our team has closed this.')}</p>
-      : <><p>{t('Did not get your items? Call the shop first. If that does not help, tell our team.')}</p><Btn kind="line" onClick={() => setLost(true)}>{t('Items not received')}</Btn></>}</div>}
+      : <><p>{t('Did not get your items? Tell our team.')}</p><Btn kind="line" onClick={() => setLost(true)}>{t('Items not received')}</Btn></>}</div>}
     {lost && <Sheet title={t('Items not received?')} close={() => setLost(false)}><p>{t('Our team will see this order, your name and your phone number. The shop will see it too.')}</p><Btn kind="bad" onClick={async () => { await post('not-received'); setLost(false); }}>{t('Yes, tell the team')}</Btn><Btn kind="line" onClick={() => setLost(false)}>{t('Not now')}</Btn></Sheet>}
     {o.status === 'done' && !o.no_code && <Invite />}
     {!quoted && !o.code && bill}
-    <CallShop s={o.shop} />
     {o.fulfilment === 'pickup' && !OVER.includes(o.status) && <a className="btn line" href={mapsLink(o.shop.lat !== null ? `${o.shop.lat},${o.shop.lng}` : `${o.shop.name}, ${o.shop.landmark}, ${o.shop.locality}`)} target="_blank" rel="noreferrer"><MapPin size={20} />{t('Directions')}</a>}
     {['placed', 'approved'].includes(o.status) && stop}
     {sure && <Sheet title={t('Cancel this order?')} close={() => setSure(false)}><Btn kind="bad" onClick={async () => { setSure(false); await post('cancel'); }}>{t('Yes, cancel it')}</Btn><Btn kind="line" onClick={() => setSure(false)}>{t('Keep order')}</Btn></Sheet>}

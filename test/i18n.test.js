@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import hi from '../shared/hi.js';
 const read = f => fs.readFileSync(new URL('../' + f, import.meta.url), 'utf8');
 test('every on-screen text and server message has Hindi with the same blanks', () => {
-  const ui = ['shared/core.jsx', 'apps/main/main.jsx', 'apps/main/customer.jsx', 'apps/main/shop.jsx', 'apps/main/khata.jsx', 'apps/main/parts.jsx', 'apps/main/invite.jsx', 'apps/main/signup.jsx', 'apps/main/session.js', 'apps/main/alerts.js', 'apps/delivery/main.jsx'].map(read).join('\n');
+  const ui = ['shared/core.jsx', 'shared/crash.jsx', 'apps/main/main.jsx', 'apps/main/customer.jsx', 'apps/main/shop.jsx', 'apps/main/khata.jsx', 'apps/main/parts.jsx', 'apps/main/invite.jsx', 'apps/main/signup.jsx', 'apps/main/session.js', 'apps/main/alerts.js', 'apps/delivery/main.jsx'].map(read).join('\n');
   const used = [...ui.matchAll(/\bt\((['"])(.+?)\1[,)]/g), ...ui.matchAll(/new Error\((')(.+?)'\)/g)].map(m => m[2]);
   const server = read('server/app.js');
   used.push(...[...server.matchAll(/bad\(.*?, '([A-Z][^']+)'/g), ...server.matchAll(/Fail\(\d+, '([^']+)'/g), ...server.matchAll(/'((?:Enter|Choose|Say|Wrong|Your list|Item not) ?[^']+)'/g)].map(m => m[1]));

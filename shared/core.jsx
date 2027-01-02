@@ -42,9 +42,9 @@ export function client(tokenStore, ended) {
   const api = async (method, path, body) => {
     let r;
     try { r = await fetch('/api' + path, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${tokenStore.get() || ''}` }, body: body && JSON.stringify(body) }); }
-    catch { throw Object.assign(new Error('No internet'), { offline: true }); }
+    catch { throw Object.assign(new Error('No internet'), { offline: true, expected: true }); }
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) { if (r.status === 401 && tokenStore.get() && !path.endsWith('/login')) { ended?.(); tokenStore.set(null); } throw new Error(d.error || 'Something went wrong. Try again'); }
+    if (!r.ok) { if (r.status === 401 && tokenStore.get() && !path.endsWith('/login')) { ended?.(); tokenStore.set(null); } throw Object.assign(new Error(d.error || 'Something went wrong. Try again'), { expected: true }); }
     return d;
   };
   // "In use" means on screen and touched in the last 3 minutes.

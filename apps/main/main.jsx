@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { NameField, SignForm, State, Toaster, lang, t } from '../../shared/core.jsx';
 import { Me, api, go, invite, role, spot, token, useLive } from './session.js';
 import { Customer } from './customer.jsx';
+import { Safe, watch } from '../../shared/crash.jsx';
 import { Register, Shop } from './shop.jsx';
 import { FirstPassword, ShopLogin } from './login.jsx';
 
@@ -20,4 +21,5 @@ function Inside() {
   </Me.Provider>;
 }
 function App() { lang.use(); return <><Toaster /><Inside /></>; }
-createRoot(document.getElementById('root')).render(<App />);
+watch(() => role.get() === 'shop' ? 'shopkeeper' : 'customer');
+createRoot(document.getElementById('root')).render(<Safe><App /></Safe>);

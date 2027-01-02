@@ -8,4 +8,5 @@ export class Store extends Real {
     const db = cloudDb(this.ctx.storage); db.transaction(() => fillDemo(db, Date.now(), false)); return Response.json({});
   }
 }
+export { Vault } from '../../worker/index.js';
 export default app;

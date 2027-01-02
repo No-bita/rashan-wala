@@ -8,8 +8,8 @@ android {
     applicationId 'com.rashanwala.app'
     minSdk 26
     targetSdk 35
-    versionCode 1 // Add one for every new APK, or phones refuse the update.
-    versionName '1.0'
+    versionCode 2 // Add one for every new APK, or phones refuse the update.
+    versionName '1.1'
   }
   androidResources { localeFilters += ['en', 'hi'] }
   sourceSets.main { manifest.srcFile 'AndroidManifest.xml'; java.srcDirs = ['src']; res.srcDirs = ['res'] }

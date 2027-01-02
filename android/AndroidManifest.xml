@@ -34,6 +34,10 @@
     <activity android:name="com.google.androidbrowserhelper.trusted.NotificationPermissionRequestActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
     <activity android:name="com.google.androidbrowserhelper.locationdelegation.PermissionRequestActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
     <activity android:name="com.google.androidbrowserhelper.trusted.FocusActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+    <!-- The library switches this screen on or off at the end of every launch. Without it here, Android closes the app before it shows anything. -->
+    <activity android:name="com.google.androidbrowserhelper.trusted.ManageDataLauncherActivity" android:exported="false">
+      <meta-data android:name="android.support.customtabs.trusted.MANAGE_SPACE_URL" android:value="https://rashan-wala.rashanwala34.workers.dev/" />
+    </activity>
     <!-- The library's home-screen shortcuts, which this app does not have. -->
     <activity android:name="com.google.androidbrowserhelper.trusted.ShortcutTrampolineActivity" tools:node="remove" />
     <activity android:name="com.google.androidbrowserhelper.trusted.ColdShortcutActivity" tools:node="remove" />

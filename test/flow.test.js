@@ -6,12 +6,14 @@ import assert from 'node:assert/strict';
 import { addUser, giveCode } from '../server/db.js';
 import { openDb } from '../server/node-db.js';
 import { dump, load } from '../server/backup.js';
+import { backUp, vaultOn } from '../server/vault.js';
+import { clean } from '../server/faults.js';
 import { serve } from './serve.js';
 import { fillDemo } from './sample-data.js';
 
 async function setup({ check = true } = {}) {
   const sent = [], stale = [], seen = new Map(), db = openDb(':memory:'), clock = { t: Math.floor(Date.now() / 864e5) * 864e5 + 6.5 * 36e5 }; // noon in India, shops are open
-  const srv = await serve(db, { adminCode: 'team-code-9', deliveryApp: true, now: () => clock.t, testWait: 0, audit: check ? url => stale.push(url) : null, send: async (url, o) => { sent.push({ url, ...o }); if (url.includes('silent')) throw new Error('no network'); return { status: url.includes('gone') ? 410 : url.includes('refuse') ? 403 : 201 }; } });
+  const vault = vaultOn(db), srv = await serve(db, { vault, adminCode: 'team-code-9', deliveryApp: true, now: () => clock.t, testWait: 0, audit: check ? url => stale.push(url) : null, send: async (url, o) => { sent.push({ url, ...o }); if (url.includes('silent')) throw new Error('no network'); return { status: url.includes('gone') ? 410 : url.includes('refuse') ? 403 : 201 }; } });
   const as = token => async (method, path, body) => {
     const out = await ask(token, method, path, body);
     if (method === 'GET' && out.s === 200) seen.set(token + path, [token, path]);
@@ -37,7 +39,7 @@ async function setup({ check = true } = {}) {
   const place = async (extra = {}, who = asha) => (await who('POST', '/orders', { key: `k${++k}`, shopId: 1, lines: [{ productId: 1, qty: 2 }], fulfilment: 'delivery', address: 'Home', ...extra })).d.id;
   const quote = async (id, edit = {}) => { const o = (await ram('GET', '/my/orders')).d.find(x => x.id === id); return ram('POST', `/my/orders/${id}/quote`, { lines: o.lines.map(l => ({ id: l.id, qty: l.qty, price: l.price ?? 1000, available: true, ...edit })) }); };
   const ready = async (id, method) => { await quote(id); const t = (await asha('GET', `/orders/${id}`)).d.total; const r = await asha('POST', `/orders/${id}/approve`, { method, total: t }); await ram('POST', `/my/orders/${id}/pack`); return r; };
-  return { sent, db, clock, login, codes, team, as, anon, ram, gupta, asha, imran, helper, code, place, quote, ready, end: () => srv.close() };
+  return { vault, sent, db, clock, login, codes, team, as, anon, ram, gupta, asha, imran, helper, code, place, quote, ready, end: () => srv.close() };
 }
 const run = (name, fn, o) => test(name, async () => { const c = await setup(o); try { await fn(c); } finally { c.end(); } });
 
@@ -373,7 +375,7 @@ run('repeated checks are answered from memory, but never go stale or cross betwe
 });
 
 run('backup keeps orders and khata, leaves out codes and exact positions', async ({ asha, imran, ram, place, ready, team, db, clock }) => {
-  await ram('POST', '/my/khata', { phone: '1000000011', name: 'Asha', limit: 100000 }); await ram('POST', '/my/khata/3/udhar', { amount: 5000 });
+  await ram('POST', '/my/khata', { phone: '1000000011', name: 'Asha', limit: 100000 }); await ram('POST', '/my/khata/3/entries', { kind: 'udhar', amount: 5000 });
   await asha('PUT', '/me/location', { lat: 25.5, lng: 87.5, accuracy: 10 }); await ready(await place(), 'cash');
   db.prepare('UPDATE users SET referred_by=4 WHERE id=3').run();
   assert.equal((await asha('GET', '/team/backup')).s, 401, 'only the team can download it'); assert.equal((await imran('GET', '/team/backup')).s, 401);
@@ -385,14 +387,51 @@ run('backup keeps orders and khata, leaves out codes and exact positions', async
   assert.throws(() => load(fresh, file), /already has people/); assert.throws(() => load(openDb(':memory:'), {}), /not a Rashan-Wala/);
 });
 
+run('going back to a backup: everything as it was, and it can be undone', async ({ anon, as, asha, ram, place, ready, team, db, clock, vault, codes }) => {
+  const all = () => dump(db, 0, true), money = () => ram('GET', '/my/khata').then(r => JSON.stringify(r.d));
+  await ram('POST', '/my/khata', { phone: '1000000011', name: 'Asha', limit: 100000 }); await ram('POST', '/my/khata/3/entries', { kind: 'udhar', amount: 5000 }); const open = await place(); await ready(await place(), 'cash');
+  await asha('PUT', '/me/location', { lat: 25.5, lng: 87.5, accuracy: 10 }); await backUp(db, vault, clock.t, 'daily'); const then = all(), owed = await money(), at = clock.t; clock.t += 60_000;
+  assert.ok(!('lat' in then.tables.users[0]), 'customers\' exact positions are not in it');
+  const late = as((await anon('POST', '/join', { name: 'Later', phone: '1000000061' })).d.token); await place({}, late); await ram('POST', '/my/khata/3/entries', { kind: 'udhar', amount: 700 }); await asha('POST', `/orders/${open}/cancel`); const after = all(); assert.notEqual(await money(), owed);
+  for (const [who, s] of [[anon, 401], [asha, 401], [ram, 401]]) { assert.equal((await who('POST', `/team/backups/${at}/go-back`, { sure: true })).s, s); assert.equal((await who('POST', '/team/backups')).s, s); assert.equal((await who('DELETE', '/team/faults')).s, s); }
+  assert.equal((await team('POST', `/team/backups/${at}/go-back`, {})).s, 400); assert.equal((await team('POST', '/team/backups/5/go-back', { sure: true })).s, 404); assert.deepEqual(all(), after, 'nothing changed yet');
+  assert.equal((await team('POST', `/team/backups/${at}/go-back`, { sure: true })).s, 200); assert.deepEqual(all(), then); assert.equal(await money(), owed);
+  assert.equal((await late('GET', '/me')).s, 401, 'someone who joined later is logged out'); assert.equal((await asha('GET', `/orders/${open}`)).d.status, 'placed'); assert.equal((await ram('GET', '/my/orders')).s, 200);
+  assert.equal((await anon('POST', '/login', { phone: '1000000001', code: codes['1000000001'] })).s, 200, 'the same code still works');
+  const again = as((await anon('POST', '/join', { name: 'Other', phone: '1000000062' })).d.token); assert.equal((await again('GET', '/orders')).d.length, 0); assert.equal((await late('GET', '/me')).s, 401, 'and never becomes someone else');
+  const undo = (await team('GET', '/team')).d.backups.list.find(b => b.why === 'before going back'); assert.equal((await team('POST', `/team/backups/${undo.at}/go-back`, { sure: true })).s, 200); assert.deepEqual(all(), after, 'undone');
+});
+
+run('backups: 14 daily and 5 others stay, large ones survive, a broken one changes nothing', async ({ team, db, clock, vault }) => {
+  for (let i = 0; i < 20; i++) await backUp(db, vault, clock.t + i * 864e5, 'daily'); for (let i = 0; i < 8; i++) { clock.t += 1000; assert.equal((await team('POST', '/team/backups')).s, 200); }
+  const { list, now } = (await team('GET', '/team')).d.backups; assert.deepEqual([list.filter(b => b.why === 'daily').length, list.filter(b => b.why === 'by hand').length], [14, 5]); assert.deepEqual(now, { people: 4, shops: 2, orders: 0 });
+  assert.equal(db.prepare('SELECT COUNT(DISTINCT at) n FROM backup_parts').get().n, 19);
+  const big = 'x'.repeat(2_000_001); vault.save({ at: 7, why: 'daily', people: 0, shops: 0, orders: 0 }, big); assert.equal(vault.read(7), null, 'the oldest goes first'); vault.save({ at: clock.t * 2, why: 'daily', people: 0, shops: 0, orders: 0 }, big); assert.equal(vault.read(clock.t * 2), big);
+  const before = JSON.stringify(dump(db, 0, true)); assert.equal((await team('POST', `/team/backups/${clock.t * 2}/go-back`, { sure: true })).s, 500); assert.equal(JSON.stringify(dump(db, 0, true)), before);
+});
+
+run('a backup from testing brings testing back; one from after does not', async ({ team, db, vault, clock }) => {
+  await backUp(db, vault, 5, 'daily'); await team('POST', '/team/go-live', { sure: true, tests: [] }); await backUp(db, vault, 6, 'daily'); assert.equal((await team('GET', '/team')).d.testing, null);
+  await team('POST', '/team/backups/5/go-back', { sure: true }); assert.ok((await team('GET', '/team')).d.testing); clock.t += 1000; await team('POST', '/team/backups/6/go-back', { sure: true }); assert.equal((await team('GET', '/team')).d.testing, null);
+});
+
+run('what broke shows on the team page, without anything about people', async ({ anon, asha, team, db }) => {
+  assert.equal(clean('Unexpected token in "Asha 9876543210" at 98765 43210, गीता देवी a@b.in'), 'Unexpected token in "…" at #, … … …');
+  for (let i = 0; i < 3; i++) await anon('POST', '/oops', { side: 'customer', what: "Cannot read 'गीता' of undefined", where: '/order/12 index-4x.js:9:169599' });
+  await anon('POST', '/oops', { side: 'nonsense', what: {}, where: null }); const list = (await team('GET', '/team')).d.faults; assert.equal(list.length, 2); const f = list.find(x => x.side === 'customer'); assert.deepEqual([f.n, f.place, f.what], [3, '/order/# index-4x.js:9:169599', 'Cannot read "…" of undefined']);
+  db.exec('ALTER TABLE items RENAME TO items_x'); assert.equal((await asha('GET', '/shops/1')).s, 500); db.exec('ALTER TABLE items_x RENAME TO items'); const s = (await team('GET', '/team')).d.faults.find(x => x.side === 'server'); assert.match(s.place, /^GET \/api\/shops/); assert.match(s.what, /items/);
+  assert.equal((await team('DELETE', '/team/faults')).s, 200); assert.equal((await team('GET', '/team')).d.faults.length, 0);
+  for (let i = 0; i < 20; i++) await anon('POST', '/oops', { what: `x${'abcdefghijklmnopqrstuvwxyz'[i]}` }); assert.equal((await anon('POST', '/oops', { what: 'y' })).s, 429);
+});
+
 run('beta sign-up: look freely, join with a number, but the shop side needs the code', async ({ anon, as, asha, ram, clock, db }) => {
-  const shops = await anon('GET', '/shops'); assert.equal(shops.s, 200); assert.ok(shops.d.length === 2 && shops.d.every(s => s.phone === null), 'shop numbers hidden before sign-up');
-  assert.equal((await anon('GET', '/shops/1')).d.shop.phone, null); assert.equal((await anon('GET', '/me')).d.user, null); assert.equal((await as('made-up')('GET', '/shops')).s, 401);
+  const shops = await anon('GET', '/shops'); assert.equal(shops.s, 200); assert.ok(shops.d.length === 2 && shops.d.every(s => !('phone' in s)), 'shop numbers are never sent');
+  assert.ok(!('phone' in (await anon('GET', '/shops/1')).d.shop)); assert.equal((await anon('GET', '/me')).d.user, null); assert.equal((await as('made-up')('GET', '/shops')).s, 401);
   for (const [m, p] of [['GET', '/orders'], ['GET', '/khata'], ['POST', '/orders'], ['PATCH', '/me'], ['PUT', '/me/location'], ['GET', '/my/orders']]) assert.equal((await anon(m, p, m === 'GET' ? undefined : {})).s, 401, p);
   assert.equal((await anon('POST', '/join', { name: '', phone: '1000000041' })).s, 400); assert.equal((await anon('POST', '/join', { name: 'N', phone: '12' })).s, 400);
   const ref = (await asha('GET', '/me')).d.user.ref_code, n = as((await anon('POST', '/join', { name: 'New', phone: '1000000041', locality: 'main-road', place: { lat: 25.5, lng: 87.5, accuracy: 10 }, ref })).d.token);
   const me = (await n('GET', '/me')).d; assert.deepEqual([me.user.name, me.user.locality, me.by_code, me.shop], ['New', 'main-road', false, null]); assert.ok(me.user.located_at && !('lat' in me.user));
-  assert.equal((await asha('GET', '/me')).d.user.invited, 1); assert.match((await n('GET', '/shops/1')).d.shop.phone, /^1/);
+  assert.equal((await asha('GET', '/me')).d.user.invited, 1); assert.ok(!('phone' in (await n('GET', '/shops/1')).d.shop));
   assert.equal((await n('POST', '/orders', { key: 'j', shopId: 1, lines: [{ productId: 1, qty: 1 }], fulfilment: 'pickup' })).s, 200);
   // Typing a shopkeeper's number does not open their shop.
   const fake = as((await anon('POST', '/join', { name: 'Fake', phone: '1000000001' })).d.token);

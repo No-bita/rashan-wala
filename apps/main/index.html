@@ -1,4 +1,10 @@
 <!doctype html>
 <html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="theme-color" content="#15803d"><title>Rashan-Wala</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2315803d'/%3E%3Cpath d='M9 11h14l-1 14H10z' fill='%23ffc02e'/%3E%3Cpath d='M12 13V9a4 4 0 0 1 8 0v4' fill='none' stroke='%23fff' stroke-width='2'/%3E%3C/svg%3E"></head>
-<body><div id="root"></div><script type="module" src="./main.jsx"></script></body></html>
+<body><div id="root"></div><noscript><p lang="hi">इस ऐप के लिए ब्राउज़र में जावास्क्रिप्ट चालू करें।</p><p lang="en">This app needs JavaScript. While it is being tested, plain copies of every screen are at <a href="/ui/">/ui/</a>, with a list at <a href="/llms.txt">/llms.txt</a>.</p></noscript><script>
+// If the app itself cannot load (weak internet, or a very old browser), say so instead of staying white. Written the old way on purpose.
+addEventListener('error', function (e) { if (e.target && e.target.tagName === 'SCRIPT') stuck(); }, true);
+setTimeout(function () { stuck(); }, 20000);
+function stuck() { var r = document.getElementById('root'); if (!r || r.childNodes.length) return; var en = false; try { en = localStorage.getItem('rw.lang') === '"en"'; } catch (x) {}
+  r.innerHTML = '<div style="font:18px sans-serif;text-align:center;padding:30vh 24px 0"><p style="font-size:22px;font-weight:700">' + (en ? 'The app could not open' : 'ऐप खुल नहीं पाया') + '</p><p>' + (en ? 'Check your internet, then try again.' : 'इंटरनेट देखें और फिर कोशिश करें।') + '</p><button onclick="location.reload()" style="font:700 18px sans-serif;padding:14px 28px;border:0;border-radius:14px;background:#15803d;color:#fff">' + (en ? 'Try again' : 'फिर कोशिश करें') + '</button></div>'; }
+</script><script type="module" src="./main.jsx"></script></body></html>

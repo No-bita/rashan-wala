@@ -30,7 +30,7 @@ const seed = async () => {
   };
   const tap = (p, n) => p.getByRole('button', { name: n, exact: true }).first().click();
   const tab = (p, n) => p.getByRole('navigation').getByRole('button', { name: n }).click();
-  const latin = p => p.evaluate(() => { const bad = [], skip = '[data-other],script,style,svg'; const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); while (w.nextNode()) if (/[A-Za-z]/.test(w.currentNode.data) && !w.currentNode.parentElement.closest(skip)) bad.push(w.currentNode.data); for (const e of document.querySelectorAll('[aria-label],[placeholder]')) for (const a of ['aria-label', 'placeholder']) if (/[A-Za-z]/.test(e.getAttribute(a) || '')) bad.push(e.getAttribute(a)); for (const e of document.querySelectorAll('input')) if (/[A-Za-z]/.test(e.value) && !e.closest('[data-other]') && !['radio', 'checkbox'].includes(e.type)) bad.push(e.value); return bad; });
+  const latin = p => p.evaluate(() => { const bad = [], skip = '[data-other],script,noscript,style,svg'; const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); while (w.nextNode()) if (/[A-Za-z]/.test(w.currentNode.data) && !w.currentNode.parentElement.closest(skip)) bad.push(w.currentNode.data); for (const e of document.querySelectorAll('[aria-label],[placeholder]')) for (const a of ['aria-label', 'placeholder']) if (/[A-Za-z]/.test(e.getAttribute(a) || '')) bad.push(e.getAttribute(a)); for (const e of document.querySelectorAll('input')) if (/[A-Za-z]/.test(e.value) && !e.closest('[data-other]') && !['radio', 'checkbox'].includes(e.type)) bad.push(e.value); return bad; });
   const shot = async (p, n, hindi = true) => { step = n; await p.waitForTimeout(450); if (hindi) assert.deepEqual(await latin(p), [], `${n}: English left in Hindi screen`);
     for (const w of [320, 390]) { await p.setViewportSize({ width: w, height: 844 }); const s = await p.evaluate(() => document.documentElement.scrollWidth); assert.ok(s <= w, `${n} scrolls sideways at ${w} (${s})`); }
     await p.waitForTimeout(80); await p.screenshot({ path: `${out}/${n}.png` }); };
@@ -51,7 +51,7 @@ const seed = async () => {
     await c.getByRole('button', { name: /गुप्ता किराना स्टोर/ }).click();
     const add = async n => { await c.getByRole('searchbox').fill(n); await c.getByRole('button', { name: /^जोड़ें: / }).first().click(); };
     await c.getByText('सब्ज़ी').first().waitFor(); for (const n of ['आशीर्वाद', 'संपन्न', 'सरसों', 'नमक']) await add(n);
-    await c.getByRole('searchbox').fill('सरसों'); await tap(c, 'बढ़ाएँ'); await c.getByRole('searchbox').fill(''); assert.equal(await c.getByRole('link', { name: 'दुकान को कॉल करें' }).count(), 0, 'shop number hidden before sign-up'); await shot(c, '08-shop'); await tap(c, 'टोकरी देखें');
+    await c.getByRole('searchbox').fill('सरसों'); await tap(c, 'बढ़ाएँ'); await c.getByRole('searchbox').fill(''); assert.equal(await c.getByRole('link', { name: 'दुकान को कॉल करें' }).count(), 0, 'no call button'); await shot(c, '08-shop'); await tap(c, 'टोकरी देखें');
     await c.getByPlaceholder('यहाँ लिखें, जैसे 6 नींबू').fill('6 नींबू'); await tap(c, 'जोड़ें'); await shot(c, '09-basket');
     // another shop must not silently mix into this basket
     await c.goto(`${base}/#/shop/2`); await c.getByRole('button', { name: /^जोड़ें: / }).first().click(); await shot(c, '10-one-shop'); await tap(c, 'पुरानी टोकरी रखें'); await c.goto(`${base}/#/basket`);

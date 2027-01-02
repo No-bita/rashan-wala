@@ -4,8 +4,9 @@ import { exact, matches, prepare, words as wordsOf } from '../shared/search.js';
 import express from 'express';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { addUser, codeMatches, matchKey, tx, setCode } from './db.js';
+import { addUser, codeMatches, matchKey, testing, tx, setCode } from './db.js';
 import { adminRoutes } from './admin.js';
+import { note } from './faults.js';
 import { nearest } from '../shared/near.js';
 
 class Fail extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -17,7 +18,7 @@ const MAX_MONEY = 10_000_000; // ₹1 lakh
 const money = v => int(v, 1, MAX_MONEY, 'Enter a valid amount');
 const METHODS = ['cash', 'upi', 'khata'];
 
-export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliveryApp = false, behindProxy = false, send = (url, o) => fetch(url, { ...o, signal: AbortSignal.timeout(8000) }), later = () => {}, testWait = 8000, audit = null } = {}) {
+export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliveryApp = false, behindProxy = false, send = (url, o) => fetch(url, { ...o, signal: AbortSignal.timeout(8000) }), later = () => {}, testWait = 8000, audit = null, vault = null } = {}) {
   const app = express();
   if (behindProxy) app.set('trust proxy', 1);
   app.use(express.json({ limit: '100kb' }));
@@ -39,7 +40,7 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
     'POST /api/khata/request': r => { const id = Number(r.body?.shopId); return id && [`s${id}`, `u${r.uid}`]; }, 'POST /api/khata/entries/:id/flag': entry, 'POST /api/my/khata/entries/:id/resolve': entry,
     'PUT /api/my/khata/:cid': khataOf, 'POST /api/my/khata/:cid/entries': khataOf, 'POST /api/my/items': stock, 'PATCH /api/my/items/:id': stock, 'DELETE /api/my/items/:id': stock,
     'PUT /api/me/location': r => [`u${r.uid}`], 'DELETE /api/me/location': r => [`u${r.uid}`],
-    'POST /api/match': none, 'POST /api/who': none, 'POST /api/access': none, 'POST /api/my/alerts': none, 'DELETE /api/my/alerts': none, 'POST /api/my/alerts/test': none,
+    'POST /api/match': none, 'POST /api/oops': none, 'POST /api/who': none, 'POST /api/access': none, 'POST /api/my/alerts': none, 'DELETE /api/my/alerts': none, 'POST /api/my/alerts/test': none,
   };
   const kept = new Map(), count = new Map(), more = x => count.set(x, (count.get(x) || 0) + 1);
   const stamp = parts => [Math.floor(now() / 1_800_000), 'all', ...parts].map((x, i) => i ? count.get(x) || 0 : x).join();
@@ -237,18 +238,16 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
   // ---- customer: browse and compare ----
   // Open means switched on and inside the shop's hours, by India time.
   const OPEN = () => { const at = `'${indiaTime(now())}'`; return `(s.is_open AND (s.opens=s.closes OR CASE WHEN s.opens<s.closes THEN ${at}>=s.opens AND ${at}<s.closes ELSE ${at}>=s.opens OR ${at}<s.closes END))`; };
-  const SHOP = () => `s.id,s.name,s.name_hi,s.landmark,s.landmark_hi,s.opens,s.closes,${OPEN()} is_open,s.delivers,s.lat,s.lng,u.phone,l.name_en locality,l.name_hi locality_hi`;
-  const FROM = 'FROM shops s JOIN users u ON u.id=s.owner_id JOIN localities l ON l.id=s.locality';
+  const SHOP = () => `s.id,s.name,s.name_hi,s.landmark,s.landmark_hi,s.opens,s.closes,${OPEN()} is_open,s.delivers,s.lat,s.lng,l.name_en locality,l.name_hi locality_hi`;
+  const FROM = 'FROM shops s JOIN localities l ON l.id=s.locality';
   app.get('/api/shops', visitor, (req, res) => {
     const me = one('SELECT lat,lng,accuracy,locality FROM users WHERE id=?', req.uid);
     const list = q(`SELECT ${SHOP()},s.locality=? same ${FROM} WHERE s.status='approved' ORDER BY s.name`, me?.locality ?? '');
-    if (!req.uid) for (const x of list) x.phone = null;
     res.json(nearest(list, me));
   });
   const openShop = id => { const s = one(`SELECT s.*,${OPEN()} open_now FROM shops s WHERE s.id=? AND s.status='approved'`, Number(id) || 0); bad(!s, 'Shop not found', 404); return s; };
   app.get('/api/shops/:id', visitor, (req, res) => {
     const shop = one(`SELECT ${SHOP()} ${FROM} WHERE s.id=?`, openShop(req.params.id).id);
-    if (!req.uid) shop.phone = null; // Shopkeepers' numbers are only for people who have signed up.
     res.json({ shop, khata: khataFor(shop.id, req.uid), items: q(`SELECT p.*,i.price,i.in_stock FROM items i JOIN products p ON p.id=i.product_id JOIN categories c ON c.id=p.category_id WHERE i.shop_id=? ORDER BY c.sort,p.name_en,p.id`, shop.id) });
   });
   // Looks through the shared list of products first, then only at the shops that keep a match. CROSS JOIN fixes that order.
@@ -586,13 +585,23 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
 
   }
 
-  adminRoutes(app, { db, q, one, run, now, adminCode, guard, sessionOf, Fail, bad, text, phoneOf });
+  // A screen that broke on someone's phone. Nothing here says whose.
+  app.post('/api/oops', (req, res) => {
+    guard([[`oops ${req.ip}`, 20]], () => false);
+    note(db, now(), ['customer', 'shopkeeper', 'team'].includes(req.body?.side) ? req.body.side : 'phone', req.body?.what, req.body?.where); res.json({});
+  });
+  adminRoutes(app, { vault, db, q, one, run, now, adminCode, guard, sessionOf, Fail, bad, text, phoneOf });
 
   app.use('/api', (_req, _res) => { throw new Fail(404, 'Not found'); });
-  if (dist) { if (deliveryApp) app.use('/delivery', express.static(path.join(dist, 'delivery'))); app.use('/team', express.static(path.join(dist, 'team'))); app.use(express.static(path.join(dist, 'main'))); }
-  app.use((e, _req, res, _next) => {
+  // The copies of the screens for AI tools end with the sample data.
+  app.use(['/ui', '/llms.txt'], (_req, res, next) => testing(db) ? next() : res.status(410).send('Testing has ended.'));
+  if (dist) { if (deliveryApp) app.use('/delivery', express.static(path.join(dist, 'delivery'))); app.use('/team', express.static(path.join(dist, 'team'))); app.use(express.static(path.join(dist, 'main'), { extensions: ['html'] })); }
+  app.use((e, req, res, _next) => {
     const status = e.status || 500;
-    if (status === 500) console.error(e);
+    if (status === 500) {
+      console.error(e);
+      try { note(db, now(), 'server', `${e.name}: ${e.message}`, `${req.method} ${req.route?.path || req.path} ${/([\w.-]+:\d+):\d+\)?$/m.exec(e.stack || '')?.[1] || ''}`.trim()); } catch (x) { console.error(x); }
+    }
     if (e.message === 'Please log in again') res.set('clear-site-data', '"cache"');
     res.status(status).json({ error: e instanceof Fail ? e.message : 'Something went wrong. Try again' });
   });

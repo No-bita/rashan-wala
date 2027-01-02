@@ -51,9 +51,24 @@ Needs Java 17 or newer, Gradle 8.13 or newer (8.x), and an Android SDK with plat
 - `apps/main/public/.well-known/assetlinks.json` tells phones that this app belongs to the site. Put the site online with it before giving out the APK. Until then the app still works, but with a browser bar on top, and alerts come from Chrome. A new key needs its SHA-256 there too (`apksigner verify --print-certs <apk>`).
 - Only the app's own page opens in the app. The team page (`/team/`) stays in the browser.
 
-## Backup and moving away
+## Backups
 
-The team page has **Download backup**. Load it anywhere with `DB_FILE=new.db npm run restore -- backup.json`. Login codes and people's exact positions are left out, so everyone needs a new code afterwards. The file has names, phone numbers and addresses: keep it private.
+- **Every night at 2 am India time** everything is saved to a second store (`Vault` in `worker/index.js`; the time is in `wrangler.jsonc`). The last 14 nights stay, plus 5 made by hand or before going back. On an ordinary server the same copies go to `<DB_FILE>.backups`.
+- **Going back:** team page, Backups, Go back. It replaces everything with that copy, after saving the present first, so it can be undone. Passwords come back too. Customers' exact locations are not kept.
+- **Download backup** makes a file for another computer: `DB_FILE=new.db npm run restore -- backup.json`. Login codes and exact locations are left out, so everyone needs a new code. It cannot yet be loaded into Cloudflare. It has names, phone numbers and addresses: keep it private.
+- The nightly copies are in the same Cloudflare account as the app, so they do not help if the account itself is lost.
+
+## Letting AI tools read the screens
+
+The app draws itself on the phone, so tools without JavaScript see nothing. While the sample data is there, `/ui/` has a plain copy of every customer and shopkeeper screen (picture, words and page code), and `/llms.txt` lists them. Removing the sample data switches both off. The copies come from made-up people on the computer that makes them, never from the online data, and they do **not** follow changes by themselves. After changing a screen:
+
+    npm run build:site && NODE_PATH=$(npm root -g) node test/screens.cjs && npm run build:site
+
+`node test/crawl.cjs <folder>` checks what a crawler gets, before and after (`CLOUD=1` for Cloudflare's local engine).
+
+## When something breaks
+
+Server mistakes and broken screens are listed at the top of the team page (`server/faults.js`), with names, numbers and typed text taken out. People see a page with one button instead of a white screen. If the whole app is down, the team page is down too, so nothing can show there.
 
 On an ordinary server, use https, set `TEAM_CODE`, and pass `behindProxy: true` to `createApp` if one proxy sits in front.
 
@@ -72,3 +87,7 @@ To add another category, extend `server/catalog.js`. Orders and khata do not dep
 
 `node test/direct.cjs <folder for pictures>` checks orders with only listed items: bills the shop changes, and khata.
 `node test/quick.cjs <folder for pictures>` checks the shopkeeper's shortest path, alerts and ended logins.
+
+`node test/login.cjs <folder for pictures>` checks the number-first login, buy or sell, and shopkeepers' passwords.
+
+`node test/backup.cjs <folder for pictures>` checks the nightly backup, going back, and broken screens, in Cloudflare's local engine.

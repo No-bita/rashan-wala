@@ -37,6 +37,7 @@ export function setUp(db) {
     FOREIGN KEY(shop_id, customer_id) REFERENCES khata(shop_id, customer_id));
   CREATE TABLE IF NOT EXISTS shop_activity(id INTEGER PRIMARY KEY, shop_id INTEGER NOT NULL REFERENCES shops(id), kind TEXT NOT NULL, at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS faults(key TEXT PRIMARY KEY, side TEXT NOT NULL, what TEXT NOT NULL, place TEXT NOT NULL, n INTEGER NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS push_phones(endpoint TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), p256dh TEXT NOT NULL, auth TEXT NOT NULL, lang TEXT NOT NULL, site TEXT NOT NULL, at INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS i_push_user ON push_phones(user_id);
   CREATE TABLE IF NOT EXISTS push_last(user_id INTEGER PRIMARY KEY REFERENCES users(id), at INTEGER NOT NULL, result TEXT NOT NULL);
@@ -78,6 +79,9 @@ export function setUp(db) {
 // Two shops typing "Tata salt 1kg" and "tata Salt 1 KG" must land on the same
 // product, otherwise comparing shops silently fails.
 export const matchKey = (name, size) => `${name}|${size}`.normalize('NFC').toLowerCase().replace(/[\s.\-]+/g, '');
+
+// On until the team removes the sample data.
+export const testing = db => !db.prepare("SELECT 1 x FROM settings WHERE key='live'").get();
 
 export const tx = (db, fn) => db.transaction(fn);
 
