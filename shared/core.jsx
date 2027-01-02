@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useRef, useSt
 import { BellRing, Carrot, CircleCheck, Cookie, CupSoda, Droplet, Leaf, Milk, Minus, Package, Plus, SprayCan, TriangleAlert, UserRound, Wheat, WifiOff, X } from 'lucide-react';
 import { drawing } from './art.js';
 import hi from './hi.js';
+import { useBack } from './back.js';
 
 // ---- small persistent stores ----
 export function store(key, initial) {
@@ -158,7 +159,7 @@ export function SignField({ label, Icon, prefix, under, ...p }) {
   return <div className="field"><label htmlFor={id}>{label}</label><div className={`lead ${prefix ? 'tel' : ''}`}>{Icon && <Icon size={22} />}{prefix && <b aria-hidden="true">{prefix}</b>}<input id={id} className="xl" autoComplete="off" required aria-invalid={!!bad || undefined} aria-describedby={`${id}n`} {...p} /></div>
     <div id={`${id}n`}>{bad && <Oops>{bad}</Oops>}{under}</div></div>;
 }
-export const NameField = () => <SignField label={t('Your name')} Icon={UserRound} name="name" maxLength={60} autoComplete="name" pattern=".*\S.*" data-ask={t('Enter your name')} />;
+export const NameField = p => <SignField label={t('Your name')} Icon={UserRound} name="name" maxLength={60} autoComplete="name" pattern=".*\S.*" data-ask={t('Enter your name')} {...p} />;
 // Only the ten digits are kept. Hindi keyboards type Hindi digits, and phones fill in +91 or 0 in front.
 const tenDigits = v => v.replace(/[०-९]/g, d => d.charCodeAt(0) - 0x966).replace(/\D/g, '').replace(/^(0|91)(?=[6-9]\d{9}$)/, '');
 export function PhoneField({ defaultValue = '' }) {
@@ -181,7 +182,7 @@ export function Switch({ on, set, label, name, tall }) {
 export const Pick = ({ value, set, options, name }) => <div className="pick" role="radiogroup" aria-label={name}>
   {options.filter(Boolean).map(o => <label key={o.id} className={o.off ? 'off' : ''}><input type="radio" name={name} checked={value === o.id} disabled={!!o.off} onChange={() => set(o.id)} /><span><b>{o.label}</b>{o.off && <small>{o.off}</small>}</span></label>)}</div>;
 export function Sheet({ title, close, children }) {
-  const ref = useRef();
+  const ref = useRef(); useBack(true, close);
   useEffect(() => { const d = ref.current; d.showModal(); return () => d.close(); }, []);
   return <dialog ref={ref} className="sheet" aria-label={title} onCancel={e => { e.preventDefault(); close(); }} onClick={e => e.target === ref.current && close()}>
     <div className="sheet-in"><header><h2>{title}</h2><button type="button" className="icon" aria-label={t('Close')} onClick={close}><X /></button></header>{children}</div></dialog>;
@@ -218,7 +219,13 @@ export const HALF_HOURS = Array.from({ length: 48 }, (_, i) => `${String(i >> 1)
 // One reading of the phone's position, only after a tap. Needs https (or localhost).
 // Asks for an exact position first. Indoors that often fails, so a quicker, rougher one is tried next. Off by more than 1 km is no use to anyone.
 const position = o => new Promise((ok, no) => navigator.geolocation.getCurrentPosition(p => ok({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy }), no, o));
+// The browser's own time limits start only once permission is answered. If the question never appears, or is left open, it would wait for ever.
+const LIMIT = 25_000;
 export async function locate() {
+  let t0; const slow = new Promise((_, no) => { t0 = setTimeout(() => no(new Error('Your phone did not give its location. You can carry on without it')), LIMIT); });
+  try { return await Promise.race([find(), slow]); } finally { clearTimeout(t0); }
+}
+async function find() {
   const lost = new Error('Your location could not be found'); if (!navigator.geolocation) throw lost;
   const p = await position({ enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }).catch(e => e.code === 1 ? Promise.reject(e) : position({ enableHighAccuracy: false, timeout: 8000, maximumAge: 120_000 }))
     .catch(e => { throw e.code === 1 ? new Error('Location is not allowed on this phone. You can carry on without it') : lost; });

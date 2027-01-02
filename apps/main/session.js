@@ -1,5 +1,6 @@
 import { client, store } from '../../shared/core.jsx';
-import { createContext, useSyncExternalStore } from 'react';
+import { open, up, useScreen } from '../../shared/back.js';
+import { createContext } from 'react';
 export const token = store('rw.token', null);
 export const role = store('rw.role', null);
 // The basket lives on the phone so it opens instantly on a weak network. It belongs to one shop.
@@ -14,13 +15,23 @@ export const spot = store('rw.spot', {});
 // Who invited this person, and which shop the link pointed at.
 export const invite = store('rw.invite', {});
 const link = new URLSearchParams(location.search);
-if (link.has('ref')) { invite.set({ ref: link.get('ref').slice(0, 12), shop: Number(link.get('shop')) || null }); history.replaceState(null, '', '/' + location.hash); }
-if (link.has('from')) { role.set('shop'); history.replaceState(null, '', '/' + location.hash); }
+if (link.has('ref')) { invite.set({ ref: link.get('ref').slice(0, 12), shop: Number(link.get('shop')) || null }); history.replaceState(history.state, '', '/' + location.hash); }
+if (link.has('from')) { role.set('shop'); history.replaceState(history.state, '', '/' + location.hash); }
 export const { api, useLive } = client(token, () => { forget(); import('./alerts.js').then(a => a.alertsOff(true)).catch(() => {}); });
 export const Me = createContext(null);
-const hash = () => location.hash.slice(1) || '/';
-export const useRoute = () => useSyncExternalStore(f => (addEventListener('hashchange', f), () => removeEventListener('hashchange', f)), hash);
-export const go = p => { location.hash = p; scrollTo(0, 0); };
+export const useRoute = useScreen; history.scrollRestoration = 'manual';
+// The screen that back leads to. Tabs lead to the first tab, and the first tab (also when an alert opened it) leads out of the app.
+const above = p => {
+  const [, page, id, act] = p.split('/'), shop = basket.get().shop?.id;
+  if (!page || page === 'now') return null;
+  if (page === 'basket') return id || shop ? `/shop/${id || shop}` : '/';
+  return page === 'checkout' ? '/basket' : page === 'order' ? '/orders' : page === 'items' && id ? id === 'new' ? '/items/add' : '/items' : page === 'khata' && id ? act ? `/khata/${id}` : '/khata' : page === 'shop' && ['edit', 'preview'].includes(id) ? '/shop' : '/';
+};
+const under = p => { const a = above(p); return a ? [...under(a), a] : []; };
+// `before` replaces the screens that back leads to, as after an order is sent.
+export const go = (p, before = under(p)) => open([...before, p]);
+// The arrow on the screen does what the phone's back does. Opened from a link, there is nothing to go back to, so it goes to `p`.
+export const back = p => { if (!up()) go(p); };
 export const newKey = () => crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
 // Every edit gets a new key, so sending the same basket twice on a bad network makes one order.
 export const editBasket = f => basket.set(b => { const n = { ...f(b), key: newKey() }; return Object.keys(n.lines).length || n.extras.length ? n : EMPTY; });

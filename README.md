@@ -88,6 +88,10 @@ To add another category, extend `server/catalog.js`. Orders and khata do not dep
 `node test/direct.cjs <folder for pictures>` checks orders with only listed items: bills the shop changes, and khata.
 `node test/quick.cjs <folder for pictures>` checks the shopkeeper's shortest path, alerts and ended logins.
 
+`node test/checkout.cjs <folder for pictures>` checks the delivery charge, the kept address and a repeat order in one tap.
+
+`node test/back.cjs <folder for pictures>` checks the phone's back button on every kind of screen (see `shared/back.js`; a new screen that should not lead back to the first tab needs a line in `above()` in `apps/main/session.js`).
+
 `node test/login.cjs <folder for pictures>` checks the number-first login, buy or sell, and shopkeepers' passwords.
 
 `node test/backup.cjs <folder for pictures>` checks the nightly backup, going back, and broken screens, in Cloudflare's local engine.

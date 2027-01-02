@@ -20,14 +20,19 @@ const call = async (method, url, token, body) => { const r = await fetch(`${base
   // A new customer gives only a location and orders all the way through
   const c = await phone({ at: KATIHAR }); await ask(c); await here(c).waitFor(); await c.getByText(/100 मीटर दूर/).waitFor(); await shot(c, '1-home-after-location');
   await here(c).click(); await shot(c, '2-place-again'); await tap(c, 'आगे बढ़ें'); await here(c).waitFor();
-  await c.reload(); await here(c).waitFor(); await c.getByText('गुप्ता किराना स्टोर').click(); await c.getByRole('button', { name: /^जोड़ें: / }).first().click(); await tap(c, 'टोकरी देखें'); await tap(c, 'आगे बढ़ें');
-  await c.getByLabel('घर का पता').fill('मकान 9, मेन रोड'); await c.getByText('नकद', { exact: true }).click(); await tap(c, 'आगे बढ़ें'); await c.getByLabel('आपका नाम').fill('गीता देवी'); await c.getByLabel('फ़ोन नंबर').fill('1000000078'); assert.equal(await c.getByRole('radiogroup').count(), 0, 'area not asked again'); await shot(c, '3-sign-up'); await c.getByRole('button', { name: /का ऑर्डर भेजें$/ }).click(); await c.getByText('दुकानदार जल्द ही इसे मंज़ूर करेंगे।').waitFor();
+  await c.waitForTimeout(200); await c.reload(); await here(c).waitFor(); await c.getByText('गुप्ता किराना स्टोर').click(); await c.getByRole('button', { name: /^जोड़ें: / }).first().click(); await tap(c, 'टोकरी देखें'); await tap(c, 'आगे बढ़ें');
+  await c.getByLabel('घर का नंबर, गली या परिवार का नाम').fill('मकान 9, मेन रोड'); await c.getByText('नकद', { exact: true }).click(); await tap(c, 'आगे बढ़ें'); await c.getByLabel('आपका नाम').fill('गीता देवी'); await c.getByLabel('फ़ोन नंबर').fill('1000000078'); assert.equal(await c.getByRole('radiogroup').count(), 0, 'area not asked again'); await shot(c, '3-sign-up'); await c.getByRole('button', { name: /का ऑर्डर भेजें$/ }).click(); await c.getByText('दुकानदार जल्द ही इसे मंज़ूर करेंगे।').waitFor();
   const shop = (await call('POST', '/login', null, { phone: '1000000001', code: 'cholesamosa' })).token, [o] = await call('GET', '/my/orders', shop);
   assert.equal(o.address, 'मकान 9, मेन रोड'); assert.ok(!/25\.5393|87\.5713/.test(JSON.stringify(o)) && !/"(lat|lng|accuracy)"/.test(JSON.stringify({ ...o, shop: 0 })), 'shopkeeper never sees the position');
   await call('POST', `/my/orders/${o.id}/quote`, shop, { lines: o.lines.map(l => ({ id: l.id, available: true, qty: l.qty, price: 5000 })) }); await c.getByText('नकद', { exact: true }).click(); await c.getByRole('button', { name: /का बिल मंज़ूर करें/ }).click();
   await c.waitForTimeout(500); await call('POST', `/my/orders/${o.id}/pack`, shop); const code = await c.locator('.codebox b').innerText(); await call('POST', `/my/orders/${o.id}/handover`, shop, { code, method: 'cash' }); await c.getByRole('heading', { name: 'सामान मिल गया' }).first().waitFor();
   await c.goto(`${base}/#/`); await here(c).waitFor(); await here(c).click(); await tap(c, 'मेरी जगह हटाएँ'); await c.getByText('यह ज़रूरी नहीं है।').waitFor(); assert.ok(await c.getByRole('button', { name: 'आगे बढ़ें', exact: true }).isDisabled());
 
+  // The phone never answers, not even to ask: an area can be chosen meanwhile, and the wait ends by itself
+  const silent = (async () => {
+    const h = await phone({ fake: '() => {}' }), since = Date.now(); await ask(h); await h.getByText('फ़ोन से आपकी जगह नहीं मिली').waitFor({ timeout: 32000 }); assert.ok(Date.now() - since < 30000); assert.ok(await h.getByRole('button', { name: 'मेरी अभी की जगह लें' }).isEnabled()); await shot(h, '8-no-answer');
+    await tap(h, 'मेरी अभी की जगह लें'); await h.locator('label.row', { hasText: 'मेन रोड, कटिहार' }).click(); await tap(h, 'आगे बढ़ें'); await h.getByRole('button', { name: /मेन रोड, कटिहार/ }).first().waitFor();
+  })(); silent.catch(() => {});
   // Already signed up
   const { token } = await call('POST', '/join', null, { phone: '1000000088', name: 'x' }), d = await phone({ at: KATIHAR, token }); await ask(d); await here(d).waitFor(); await d.getByText(/100 मीटर दूर/).waitFor();
   // Far from every shop: a readable distance, not called "near you"
@@ -37,5 +42,6 @@ const call = async (method, url, token, body) => { const r = await fetch(`${base
   // Refused, never found, or too rough: say so, stay put, and an area still works
   for (const [k, fake, msg] of [['5-refused', '(ok, no) => no({ code: 1 })', /जगह.*इजाज़त|जगह.*नहीं/], ['6-not-found', '(ok, no) => no({ code: 2 })', 'आपकी जगह नहीं मिल पाई'], ['7-too-rough', 'ok => ok({ coords: { latitude: 25.5, longitude: 87.5, accuracy: 5000 } })', 'आपकी जगह नहीं मिल पाई']]) {
     const p = await phone({ fake }); await ask(p); await p.getByText(msg).first().waitFor(); await shot(p, k); await p.locator('label.row', { hasText: 'मेन रोड, कटिहार' }).click(); await tap(p, 'आगे बढ़ें'); await p.getByRole('button', { name: /मेन रोड, कटिहार/ }).first().waitFor(); }
+  await silent;
   assert.deepEqual(errs, []); console.log('Location passed'); await b.close(); process.exit();
 })().catch(e => { console.error(e.message.slice(0, 700)); process.exit(1); });

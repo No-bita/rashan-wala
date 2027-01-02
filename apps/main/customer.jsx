@@ -3,10 +3,11 @@ import { useContext, useEffect, useRef, useState } from 'react';
 import { Banknote, Check, ChevronRight, CircleCheck, ClipboardList, Clock, Globe, House, LocateFixed, LogOut, MapPin, NotebookText, Plus, ReceiptText, ShoppingBasket, Smartphone, Store, UserRound, X } from 'lucide-react';
 import { Btn, Field, Form, hush, LangPick, Note, Pack, Sheet, State, Stepper, Sure, day, far, hoursOf, landmarkOf, locate, mapsLink, methodName, nameOf, placeName, pop, rs, shopName, sizeOf, t, toast, useAlert, usePop, when } from '../../shared/core.jsx';
 import { Me, STATUS, address, api, basket, clearBasket, count, editBasket, go, role, setQty, signOut, spot, token, useLive, useRoute } from './session.js';
+import { useBack } from '../../shared/back.js';
 import { nearest } from '../../shared/near.js';
 import { Localities, SignUp } from './signup.jsx';
-import { Login } from './login.jsx';
-import { Cats, Choice, Hero, Lines, SearchBox, Tabs, Top, finder } from './parts.jsx';
+import { Login, before, depth } from './login.jsx';
+import { Cats, Choice, Hero, Lines, charge, SearchBox, Tabs, Top, finder } from './parts.jsx';
 import { Entry } from './khata.jsx';
 import { Invite } from './invite.jsx';
 
@@ -34,6 +35,7 @@ export function Customer() {
 
 function SignUpTab({ page }) {
   const [at, set] = useState({ step: 'number' }), first = at.step === 'number';
+  useBack(depth(at), () => set(before(at)));
   return <main className="main page"><h1>{page === 'khata' ? t('My khata') : page === 'me' ? t('Profile') : t('Orders')}</h1>
     <Login side="buy" at={at} set={set} intro={<Hero title={t('Enter your phone number')} text={page === 'khata' ? t('Then your khata shows here.') : page === 'me' ? t('The shop uses this to know whose order it is.') : t('Then your orders show here.')} />} />
     {page === 'me' && first && <><h2>{t('Language')}</h2><LangPick /></>}</main>;
@@ -41,10 +43,12 @@ function SignUpTab({ page }) {
 
 // Locality is one tap. The phone's current position is optional.
 function Place() {
-  const me = useContext(Me), guest = !token.use(), [pick, set] = useState(me.user.locality), saved = me.user.located_at;
+  const me = useContext(Me), guest = !token.use(), [pick, set] = useState(me.user.locality), saved = me.user.located_at, here = useRef(true);
+  // They may have chosen an area and left while the phone was still looking.
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   return <><Top back="/" title={t('Where are you now?')} /><main className="main has-foot">
     <div className="card mint"><div className="row"><i className="ic"><LocateFixed /></i><div className="grow"><h3>{saved ? t('Location saved') : t('See the nearest shops first')}</h3><small>{saved ? when(saved) : t('This is optional.')}</small></div></div>
-      <Btn kind={saved ? 'line' : 'main'} onClick={async () => { const p = await locate(); if (guest) spot.set(s => ({ ...s, ...p, located_at: Date.now() })); else { await api('PUT', '/me/location', p); await me.reload(); } toast(t('Location saved')); go('/'); }}>{saved ? t('Update my location') : t('Use my current location')}</Btn>
+      <Btn kind={saved ? 'line' : 'main'} onClick={async () => { const p = await locate(); if (!here.current) return; if (guest) spot.set(s => ({ ...s, ...p, located_at: Date.now() })); else { await api('PUT', '/me/location', p); await me.reload(); } toast(t('Location saved')); go('/'); }}>{saved ? t('Update my location') : t('Use my current location')}</Btn>
       <small>{t('Shopkeepers cannot see your exact location. When our delivery app starts, only your delivery person will.')}</small>
       {saved && <Btn kind="stop" onClick={async () => { if (guest) spot.set(({ locality }) => ({ locality })); else { await api('DELETE', '/me/location'); await me.reload(); } toast(t('Location deleted')); }}>{t('Delete my location')}</Btn>}</div>
     <h2>{t('Choose your locality')}</h2>
@@ -81,7 +85,7 @@ export function Storefront({ id, find, preview }) {
   const add = i => b.shop && !here ? setSwap(i) : setQty(shop, i.id, 1);
   return <><Top back={preview ? '/shop' : '/'} title={shop ? shopName(shop) : b.shop?.id === Number(id) ? shopName(b.shop) : ''} sub={shop && `${landmarkOf(shop)}, ${placeName(shop)}`} />
     <main className="main has-foot"><State live={live}>{shop && <>
-      {preview && <p className="card gold">{t('This is how customers see your shop.')}</p>}<div className="tg"><ClosedTag s={shop} /><span className="tag white"><Clock size={15} />{hoursOf(shop)}</span><span className="tag white">{shop.delivers ? t('Delivers home') : t('Pick up only')}</span></div>
+      {preview && <p className="card gold">{t('This is how customers see your shop.')}</p>}<div className="tg"><ClosedTag s={shop} /><span className="tag white"><Clock size={15} />{hoursOf(shop)}</span><span className="tag white">{!shop.delivers ? t('Pick up only') : shop.delivery_fee > 0 ? t('Home delivery {p}', { p: rs(shop.delivery_fee) }) : t('Delivers home')}</span></div>
       <SearchBox q={q} set={setQ} label={t('Search in this shop')} /><Cats cat={cat} set={setCat} only={new Set(items.map(i => i.category_id))} />
       {!items.length ? <p className="quiet">{t('This shop has not added items yet.')}</p> : !list.length ? <><p className="quiet">{t('Not found here. Type it in the basket and the shop will check.')}</p>{n > 0 && <Btn kind="line" onClick={() => go('/basket')}>{t('Type what you need')}</Btn>}</> :
         <div className="rows">{list.map(p => <div className="row" key={p.id}><Pack p={p} /><div className="grow"><h3>{nameOf(p)}</h3><small>{sizeOf(p)}</small><span className="amt">{rs(p.price)}</span></div>{!p.in_stock ? <span className="tag">{t('Finished')}</span> : preview ? null : lines[p.id] ? <Stepper qty={lines[p.id]} set={v => setQty(shop, p.id, v)} /> : <Btn kind="small" aria-label={`${t('Add')}: ${nameOf(p)} ${sizeOf(p)}`} onClick={() => add(p)}><Plus size={18} />{t('Add')}</Btn>}</div>)}</div>}
@@ -93,8 +97,15 @@ export function Storefront({ id, find, preview }) {
 // A basket line is only charged if the shop still has it.
 const useBasketShop = id => { const live = useLive(`/shops/${id}`, 60000, true), b = basket.use(), items = new Map((live.data?.items || []).map(i => [i.id, i])); const lines = Object.entries(b.lines).map(([k, qty]) => ({ p: items.get(Number(k)), id: Number(k), qty })); const have = lines.filter(l => l.p?.in_stock); return { live, b, shop: live.data?.shop, lines, have, total: have.reduce((s, l) => s + l.p.price * l.qty, 0) }; };
 
+// The rows of a basket, on the basket page and at checkout.
+const Things = ({ shop, lines, extras }) => <>{lines.map(l => l.p?.in_stock ? <div className="row" key={l.id}><Pack p={l.p} /><div className="grow"><h3>{nameOf(l.p)}</h3><small>{sizeOf(l.p)}</small></div><div className="qty"><Stepper qty={l.qty} set={v => setQty(shop, l.id, v)} /><span className="amt">{rs(l.p.price * l.qty)}</span></div></div>
+  : <div className="row" key={l.id}><div className="grow"><h3 className="strike">{l.p ? nameOf(l.p) : t('This item')}</h3><b className="was">{t('Finished. It will not be ordered.')}</b></div><button className="icon" aria-label={t('Remove')} onClick={() => setQty(shop, l.id, 0)}><X /></button></div>)}
+  {extras.map((x, i) => <div className="row" key={`x${i}`}><Pack p={{}} /><div className="grow"><h3>{x}</h3><small>{t('The shop will tell you the price')}</small></div><button className="icon" aria-label={`${t('Remove')} ${x}`} onClick={() => editBasket(v => ({ ...v, extras: v.extras.filter((_, j) => j !== i) }))}><X /></button></div>)}</>;
+
 function Basket() {
   const forShop = Number(useRoute().split('/')[2]) || null, { shop: kept } = basket.use(), id = forShop || kept?.id;
+  // Nothing left in it: back leads to the shops.
+  useEffect(() => { if (!id) go('/basket', ['/']); }, [id]);
   if (!id) return <><Top back="/" title={t('Your basket')} /><main className="main"><Note Icon={ShoppingBasket} text={t('Your basket is empty.')}><Btn onClick={() => go('/')}>{t('See shops')}</Btn></Note></main></>;
   return <BasketOf key={id} id={id} />;
 }
@@ -102,10 +113,8 @@ function BasketOf({ id }) {
   const { live, b, shop, lines, have, total } = useBasketShop(id), other = b.shop && shop && b.shop.id !== shop.id, mine = other ? [] : lines, extras = other ? [] : b.extras;
   return <><Top back={`/shop/${id}`} title={t('Your basket')} sub={shop && shopName(shop)} /><main className="main has-foot"><State live={live}>{shop && <>
     {other && <p className="card gold">{t('Your basket has items from {shop}. Adding here starts a new one.', { shop: shopName(b.shop) })}</p>}
-    {(mine.length > 0 || extras.length > 0) && <div className="rows">{mine.map(l => l.p?.in_stock ? <div className="row" key={l.id}><Pack p={l.p} /><div className="grow"><h3>{nameOf(l.p)}</h3><small>{sizeOf(l.p)}</small><span className="amt">{rs(l.p.price * l.qty)}</span></div><Stepper qty={l.qty} set={v => setQty(shop, l.id, v)} /></div>
-      : <div className="row" key={l.id}><div className="grow"><h3 className="strike">{l.p ? nameOf(l.p) : t('This item')}</h3><b className="was">{t('Finished. It will not be ordered.')}</b></div><button className="icon" aria-label={t('Remove')} onClick={() => setQty(shop, l.id, 0)}><X /></button></div>)}
-      {extras.map((x, i) => <div className="row" key={i}><Pack p={{}} /><div className="grow"><h3>{x}</h3><small>{t('The shop will tell you the price')}</small></div><button className="icon" aria-label={`${t('Remove')} ${x}`} onClick={() => editBasket(v => ({ ...v, extras: v.extras.filter((_, j) => j !== i) }))}><X /></button></div>)}
-      <div className="row"><h3 className="grow">{t('Estimated total')}</h3><span className="amt total">{rs(total)}</span></div></div>}
+    {(mine.length > 0 || extras.length > 0) && <div className="rows"><Things shop={shop} lines={mine} extras={extras} />
+      <div className="row"><h3 className="grow">{extras.length ? t('Estimated total') : t('Price of items')}</h3><span className="amt total">{rs(total)}</span></div></div>}
     <h2>{t('Anything else?')}</h2>
     <form className="row" onSubmit={e => { e.preventDefault(); const v = e.target.x.value.trim(); if (!v) return; if (extras.length >= 20) return toast(t('You can type up to 20 items'), 'bad'); editBasket(o => ({ shop: { id: shop.id, name: shop.name, name_hi: shop.name_hi }, lines: other ? {} : o.lines, extras: [...extras, v] })); e.target.reset(); }}><div className="grow"><input name="x" maxLength={80} aria-label={t('Type it here, like 6 lemons')} placeholder={t('Type it here, like 6 lemons')} /></div><button className="btn small">{t('Add')}</button></form>
     <small>{t('The shop will tell you the price.')}</small>
@@ -116,38 +125,53 @@ const Pay = ({ value, set, khata: k, total }) => <><Choice name={t('How will you
 function Checkout({ reload }) { const b = basket.use(); return b.shop ? <Send id={b.shop.id} reload={reload} /> : <Basket />; }
 const CHANGED = 'Prices or items changed. Check the total again';
 function Send({ id, reload }) {
-  const { live, b, shop, have, total } = useBasketShop(id), things = [...have.map(l => l.p), ...b.extras.map(() => ({}))], [how, setHow] = useState(null), [paid, setPaid] = useState(null), [draft, setDraft] = useState(null), [asking, setAsking] = useState(false), home = address.get(), way = how || (shop?.delivers ? 'delivery' : 'pickup');
+  const { live, b, shop, lines, have, total: goods } = useBasketShop(id), things = [...have.map(l => l.p), ...b.extras.map(() => ({}))], home = address.use(), [how, setHow] = useState(null), [paid, setPaid] = useState(null), [note, setNote] = useState(''), [asking, setAsking] = useState(false), [missed, setMissed] = useState(false), pay = useRef(), at = useRef(), street = useRef(), typed = useRef({}).current;
+  useBack(asking, () => setAsking(false));
+  // What was used last time is kept on this phone and shown in one line at the bottom. `way` is saved only when an order is sent.
+  const [openWay, setOpenWay] = useState(() => !home.way || home.way === 'delivery' && !home.address.trim()), [openPay, setOpenPay] = useState(() => !home.method);
+  const way = shop?.delivers ? how || home.way || 'delivery' : 'pickup', fee = way === 'delivery' ? shop?.delivery_fee ?? null : null, total = goods + (fee || 0), count = have.length + b.extras.length;
   // Only listed items: the price is known, so the customer agrees to it here and is asked again only if the shop changes something.
-  const direct = have.length > 0 && !b.extras.length, khata = live.data?.khata, method = paid === 'khata' && !(khata?.left >= total) ? null : paid, pay = useRef();
-  const sendIt = direct ? t('Send order of {p}', { p: rs(total) }) : t('Send order to shop');
-  const send = async f => {
-    const r = await api('POST', '/orders', { ...(direct && { method, total }), key: b.key, shopId: shop.id, lines: have.map(l => ({ productId: l.id, qty: l.qty })), extras: b.extras, askMissing: true, fulfilment: way, address: f.address, landmark: f.landmark, note: f.note }).catch(async e => {
+  const direct = have.length > 0 && !b.extras.length, khata = live.data?.khata, want = paid || home.method, method = want === 'khata' && !(khata?.status === 'approved' && khata.left >= total) ? null : want || null;
+  const showWay = openWay || way !== home.way, showPay = openPay || !method, guest = !token.get(), sendIt = direct ? t('Send order of {p}', { p: rs(total) }) : t('Send order to shop');
+  const send = async () => {
+    const r = await api('POST', '/orders', { ...(direct && { method, total }), key: b.key, shopId: shop.id, lines: have.map(l => ({ productId: l.id, qty: l.qty })), extras: b.extras, askMissing: true, fulfilment: way, address: home.address, landmark: home.landmark, note }).catch(async e => {
       // Back to where the new total and the payment are shown. The warning would close together with the sign-up page, so it is said here.
       if (e.message === CHANGED) { await live.reload(); if (asking) { setAsking(false); toast(t(CHANGED), 'bad'); } } throw e; });
-    hush(); go(`/order/${r.id}`); clearBasket(); reload();
+    address.set(a => ({ ...a, way, ...(direct && { method }) }));
+    hush(); go(`/order/${r.id}`, ['/']); clearBasket(); reload();
+  };
+  const show = ref => setTimeout(() => ref.current?.scrollIntoView({ block: 'center' }), 0);
+  const next = () => {
+    if (way === 'delivery' && !home.address.trim()) { setMissed(true); setOpenWay(true); setTimeout(() => street.current?.focus(), 0); throw new Error('Enter your delivery address'); }
+    if (direct && !method) { show(pay); pop(pay.current, 0.97); throw new Error('Choose how you will pay'); }
+    if (!guest) return send();
+    hush(); setAsking(true); scrollTo(0, 0);
   };
   if (asking) return <><Top back={() => setAsking(false)} title={t('Your name and phone number')} sub={shop && shopName(shop)} /><main className="main has-foot">
-    <div className="card mint"><div className="row"><div className="grow"><h3>{t('Your order')}</h3><small>{t('{n} items', { n: have.length + b.extras.length })} · {way === 'delivery' ? t('Home delivery') : t('Pick up')}</small></div>{total > 0 ? <span className="amt total">{rs(total)}<small>{direct && method ? methodName(method) : t('Estimated total')}</small></span> : <small>{t('Price from shop')}</small>}</div>
+    <div className="card mint"><div className="row"><div className="grow"><h3>{t('Your order')}</h3><small>{t('{n} items', { n: count })} · {way === 'delivery' ? t('Home delivery') : t('Pick up')}</small></div>{goods > 0 ? <span className="amt total">{rs(total)}<small>{direct && method ? methodName(method) : t('Estimated total')}</small></span> : <small>{t('Price from shop')}</small>}</div>
       <div className="packs" aria-hidden="true">{things.slice(0, things.length > 5 ? 4 : 5).map((p, i) => <Pack key={i} p={p} />)}{things.length > 5 && <b>+{things.length - 4}</b>}</div></div>
-    <SignUp dock label={sendIt} then={() => send(draft)} /></main></>;
-  return <><Top back="/basket" title={t('How will you get it?')} sub={shop && shopName(shop)} /><main className="main"><State live={live}>{shop && <Form label={!token.get() ? t('Continue') : sendIt} onSubmit={async f => {
-    if (direct && !method) { pay.current.scrollIntoView({ block: 'center' }); pop(pay.current, 0.97); throw new Error('Choose how you will pay'); }
-    if (way === 'delivery') address.set({ address: f.address, landmark: f.landmark });
-    if (token.get()) return send(f);
-    hush(); setDraft(f); setAsking(true); scrollTo(0, 0); }}>
-    <Choice name={t('How will you get it?')} value={way} set={setHow} options={[{ id: 'delivery', Icon: House, label: t('Home delivery'), sub: shop.delivers ? t('The shop brings it home') : t('This shop does not deliver'), off: !shop.delivers }, { id: 'pickup', Icon: Store, label: t('Pick up'), sub: t('You collect it') }]} />
-    {way === 'delivery' && <><Field label={t('Home address')} name="address" maxLength={300} required defaultValue={home.address} /><Field label={t('Landmark')} placeholder={t('Like: near Shiv Mandir')} name="landmark" maxLength={100} defaultValue={home.landmark} /></>}
-    <Field label={t('Note for the shop')} placeholder={t('Like: after 5 pm')} name="note" maxLength={300} defaultValue={draft?.note} />
-    {direct && <section className="group" ref={pay}><h2>{t('How will you pay?')}</h2><Pay value={method} set={setPaid} khata={khata} total={total} />
-      <div className="card row"><h3 className="grow">{t('Total')}</h3><span className="amt total">{rs(total)}</span></div></section>}
-    <div className="card mint"><div className="row"><i className="ic"><ReceiptText /></i><p className="grow">{direct ? t('The shop accepts and packs it. You are asked again only if the shop changes something.') : t('The shop first sends a final bill. Nothing is packed until you approve it.')}</p></div></div></Form>}</State></main></>;
+    <SignUp dock typed={typed} label={sendIt} then={send} /></main></>;
+  const both = !showWay + (direct && !showPay);
+  return <><Top back="/basket" title={t('Check and send order')} sub={shop && shopName(shop)} /><main className={`main has-foot pay-${both}`}><State live={live}>{shop && <>
+    <section className="rows"><div className="row"><h2 className="grow">{t('Your items')}</h2><small>{t('{n} items', { n: count })}</small></div><Things shop={shop} lines={lines} extras={b.extras} /><button className="link" onClick={() => go(`/shop/${id}`)}><Plus size={18} />{t('Add more items')}</button></section>
+    {showWay && <section className="card" ref={at}><h2>{t('How will you get it?')}</h2><Choice name={t('How will you get it?')} value={way} set={v => { setHow(v); setOpenWay(true); }} options={[{ id: 'delivery', Icon: House, label: t('Bring it home'), sub: !shop.delivers && t('This shop does not deliver'), off: !shop.delivers }, { id: 'pickup', Icon: Store, label: t('Pick up') }]} /></section>}
+    {showWay && way === 'delivery' && <section className="card"><h2>{t('Home address')}</h2>
+      <label className="field"><span>{t('House number, street or family name')}</span><input ref={street} name="address" maxLength={300} autoComplete="off" aria-invalid={missed && !home.address.trim() || undefined} placeholder={t('Like: house 9, Main Road')} value={home.address} onChange={e => { const v = e.target.value; address.set(a => ({ ...a, address: v })); }} /></label>
+      <label className="field"><span>{t('Landmark')}</span><input name="landmark" maxLength={100} autoComplete="off" placeholder={t('Like: near Shiv Mandir')} value={home.landmark} onChange={e => { const v = e.target.value; address.set(a => ({ ...a, landmark: v })); }} /></label></section>}
+    {direct && showPay && <section className="card" ref={pay}><h2>{t('How will you pay?')}</h2><Pay value={method} set={v => { setPaid(v); setOpenPay(true); }} khata={khata} total={total} /></section>}
+    <details className="card"><summary>{t('Note for the shop')}<ChevronRight /></summary><input name="note" maxLength={300} autoComplete="off" aria-label={t('Note for the shop')} placeholder={t('Like: after 5 pm')} value={note} onChange={e => setNote(e.target.value)} /></details>
+    <section className="card bill"><h2>{t('Bill')}</h2>{have.length > 0 && <p><span>{t('Price of items')}</span><b className="amt">{rs(goods)}</b></p>}{b.extras.length > 0 && <p><span>{t('Items you typed')}</span><small>{t('Price from shop')}</small></p>}{fee !== null && <p><span>{t('Delivery charge')}</span><b className="amt">{charge(fee)}</b></p>}{goods > 0 && <p className="end"><b>{direct ? t('Total') : t('Estimated total')}</b><b className="amt total">{rs(total)}</b></p>}</section>
+    <small>{direct ? t('The shop accepts and packs it. You are asked again only if the shop changes something.') : t('The shop first sends a final bill. Nothing is packed until you approve it.')}</small></>}</State></main>
+    {shop && <div className="foot send">{!showWay && <div className="row"><i className="ic">{way === 'delivery' ? <MapPin /> : <Store />}</i><div className="grow"><b className="clip">{way === 'delivery' ? home.address : t('Pick up')}</b><small className="clip">{way === 'delivery' ? home.landmark : `${landmarkOf(shop)}, ${placeName(shop)}`}</small></div><button className="link" aria-label={`${t('Change')}: ${t('How will you get it?')}`} onClick={() => { setOpenWay(true); show(at); }}>{t('Change')}</button></div>}
+      {direct && !showPay && <div className="row"><i className="ic">{method === 'khata' ? <NotebookText /> : method === 'upi' ? <Smartphone /> : <Banknote />}</i><b className="grow">{t('Payment')}: {methodName(method)}</b><button className="link" aria-label={`${t('Change')}: ${t('How will you pay?')}`} onClick={() => { setOpenPay(true); show(pay); }}>{t('Change')}</button></div>}
+      <div className="go"><div>{goods > 0 ? <><b>{rs(total)}</b><small>{direct ? [t('Total'), method && methodName(method)].filter(Boolean).join(' · ') : t('Estimated total')}</small></> : <small>{t('Price from shop')}</small>}</div><Btn disabled={!shop.is_open || !count} onClick={next}>{!shop.is_open ? t('Closed now') : guest ? t('Continue') : t('Send order')}</Btn></div></div>}</>;
 }
 
 function Orders({ live }) {
   const os = live.data || [], now = os.filter(o => !OVER.includes(o.status)), past = os.filter(o => OVER.includes(o.status));
   return <main className="main page"><h1>{t('Orders')}</h1><State live={live}>{!os.length && <Note Icon={ClipboardList} text={t('No orders yet.')}><Btn onClick={() => go('/')}>{t('See shops')}</Btn></Note>}
     {now.length > 0 && <h2>{t('Current')}</h2>}{now.map(o => <button key={o.id} className={`card shop ${o.status === 'quoted' ? 'gold' : ''}`} onClick={() => go(`/order/${o.id}`)}><i className="ic lg"><ReceiptText size={28} /></i><div className="grow"><h3>{shopName(o.shop)}</h3><small>{[t('Order {n}', { n: o.id }), t('{n} items', { n: o.lines.length }), o.total && rs(o.total)].filter(Boolean).join(' · ')}</small><div className="tg"><span className={`tag ${o.status === 'quoted' ? 'gold' : 'ok'}`}>{t(STATUS(o))}</span></div></div><ChevronRight /></button>)}
-    {past.length > 0 && <><h2>{t('Past orders')}</h2><div className="rows">{past.map(o => <button className="row" key={o.id} onClick={() => go(`/order/${o.id}`)}><div className="grow"><h3>{shopName(o.shop)}</h3><small>{day(o.created_at)}</small><div className="tg"><span className={`tag ${o.status === 'done' ? 'ok' : ''}`}>{t(STATUS(o))}</span>{o.no_code > 0 && <span className="tag gold">{t('Without code')}</span>}</div></div>{o.total && <span className="amt">{rs(o.total)}</span>}</button>)}</div></>}
+    {past.length > 0 && <><h2>{t('Past orders')}</h2><div className="rows">{past.map(o => <button className="row" key={o.id} onClick={() => go(`/order/${o.id}`)}><div className="grow"><h3>{shopName(o.shop)}</h3><small>{[t('Order {n}', { n: o.id }), t('{n} items', { n: o.lines.length })].join(' · ')}</small><small>{day(o.created_at)}</small><div className="tg"><span className={`tag ${o.status === 'done' ? 'ok' : ''}`}>{t(STATUS(o))}</span>{o.no_code > 0 && <span className="tag gold">{t('Without code')}</span>}</div></div>{o.total && <span className="amt">{rs(o.total)}</span>}</button>)}</div></>}
   </State></main>;
 }
 
@@ -191,6 +215,7 @@ function Order({ id, reloadAll }) {
 
 function Khata() {
   const live = useLive('/khata', 60000, true), [flag, setFlag] = useState(null), [ask, setAsk] = useState(false), ks = live.data || [];
+  useBack(!!flag, () => setFlag(null));
   if (flag) return <Wrong {...flag} close={() => setFlag(null)} done={live.reload} />;
   return <main className="main page"><h1>{t('My khata')}</h1><State live={live}>{!ks.length && <Note Icon={NotebookText} text={t('You have no khata yet. Ask a shop you know.')} />}
     {ks.map(k => k.status === 'requested' ? <div className="card shop" key={k.shop_id}><i className="ic lg"><Store size={28} /></i><div className="grow"><h3>{shopName(k)}</h3><small>{t('Waiting for the shop to approve')}</small></div></div> : <section key={k.shop_id}>

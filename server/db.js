@@ -64,6 +64,9 @@ export function setUp(db) {
   if (!db.prepare("SELECT 1 x FROM pragma_table_info('users') WHERE name='own_password'").get()) db.exec('ALTER TABLE users ADD COLUMN own_password INTEGER NOT NULL DEFAULT 0');
   // direct: the customer has agreed to the total and how to pay. A bill changed by the shop needs their approval again.
   if (!db.prepare("SELECT 1 x FROM pragma_table_info('orders') WHERE name='direct'").get()) db.exec('ALTER TABLE orders ADD COLUMN direct INTEGER NOT NULL DEFAULT 0');
+  // What the shop charges for bringing an order home. Empty: the shop has not said, and the bill does not mention it. 0: free.
+  // An order keeps the charge it was placed with.
+  for (const table of ['shops', 'orders']) if (!db.prepare(`SELECT 1 x FROM pragma_table_info('${table}') WHERE name='delivery_fee'`).get()) db.exec(`ALTER TABLE ${table} ADD COLUMN delivery_fee INTEGER`);
   db.exec('CREATE INDEX IF NOT EXISTS i_orders_not_received ON orders(id) WHERE not_received=1');
   if (!db.prepare("SELECT 1 x FROM pragma_table_info('khata_entries') WHERE name='client_key'").get()) db.exec('ALTER TABLE khata_entries ADD COLUMN client_key TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS i_khata_key ON khata_entries(shop_id, customer_id, client_key) WHERE client_key IS NOT NULL');

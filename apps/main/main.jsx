@@ -11,7 +11,7 @@ import { FirstPassword, ShopLogin } from './login.jsx';
 function Inside() {
   const r = role.use() || 'buy', live = useLive('/me', r === 'shop' ? 60000 : 600_000, r !== 'shop'), here = spot.use(), me = live.data, user = me?.user || here, ready = !!(me && r === 'buy');
   // A shared shop link opens that shop at once.
-  useEffect(() => { const { shop, ref } = invite.get(); if (ready && shop) { invite.set({ ref }); go(`/shop/${shop}`); } }, [ready]);
+  useEffect(() => { const { shop, ref } = invite.get(); if (ready && shop) { invite.set({ ref }); go(`/shop/${shop}`, []); } }, [ready]);
   if (!me) return <State live={live} />;
   if (r === 'shop' && !me.by_code) return <ShopLogin me={me} />;
   if (r === 'shop' && !me.own_password) return <FirstPassword done={live.reload} />;

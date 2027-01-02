@@ -25,6 +25,6 @@ export class Safe extends Component {
   render() {
     if (!this.state.broke) return this.props.children;
     return <div className="start"><div className="card cen"><i className="big bad"><TriangleAlert size={40} /></i><h1>{t('Something went wrong')}</h1><p>{t('Open the app again. Orders you have sent are safe.')}</p>
-      <button className="btn main" onClick={() => { location.hash = ''; location.reload(); }}>{t('Open again')}</button></div></div>;
+      <button className="btn main" onClick={() => { history.replaceState(null, '', location.pathname); location.reload(); }}>{t('Open again')}</button></div></div>;
   }
 }

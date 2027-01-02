@@ -164,7 +164,7 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
   app.get('/api/me', visitor, (req, res) => res.json({
     // The exact position is never sent back. Only the delivery app (v2) may read it.
     user: one(`SELECT u.id,u.phone,u.name,u.locality,u.ref_code,u.located_at,(SELECT COUNT(*) FROM users r WHERE r.referred_by=u.id AND r.first_login_at IS NOT NULL) invited FROM users u WHERE id=?`, req.uid) || null, by_code: !!req.byCode, own_password: !!one('SELECT 1 x FROM users WHERE id=? AND own_password=1', req.uid),
-    shop: req.byCode && one('SELECT id,name,name_hi,locality,landmark,landmark_hi,opens,closes,is_open,delivers,status,lat IS NOT NULL has_location FROM shops WHERE owner_id=?', req.uid) || null,
+    shop: req.byCode && one('SELECT id,name,name_hi,locality,landmark,landmark_hi,opens,closes,is_open,delivers,delivery_fee,status,lat IS NOT NULL has_location FROM shops WHERE owner_id=?', req.uid) || null,
     categories: q('SELECT id,name_en,name_hi FROM categories ORDER BY sort'), localities: q('SELECT id,name_en,name_hi,pin FROM localities ORDER BY sort'),
     testing: !one(`SELECT 1 x FROM settings WHERE key='live'`), // until the team removes the sample data
   }));
@@ -238,7 +238,7 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
   // ---- customer: browse and compare ----
   // Open means switched on and inside the shop's hours, by India time.
   const OPEN = () => { const at = `'${indiaTime(now())}'`; return `(s.is_open AND (s.opens=s.closes OR CASE WHEN s.opens<s.closes THEN ${at}>=s.opens AND ${at}<s.closes ELSE ${at}>=s.opens OR ${at}<s.closes END))`; };
-  const SHOP = () => `s.id,s.name,s.name_hi,s.landmark,s.landmark_hi,s.opens,s.closes,${OPEN()} is_open,s.delivers,s.lat,s.lng,l.name_en locality,l.name_hi locality_hi`;
+  const SHOP = () => `s.id,s.name,s.name_hi,s.landmark,s.landmark_hi,s.opens,s.closes,${OPEN()} is_open,s.delivers,s.delivery_fee,s.lat,s.lng,l.name_en locality,l.name_hi locality_hi`;
   const FROM = 'FROM shops s JOIN localities l ON l.id=s.locality';
   app.get('/api/shops', visitor, (req, res) => {
     const me = one('SELECT lat,lng,accuracy,locality FROM users WHERE id=?', req.uid);
@@ -326,7 +326,7 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
     for (const x of extras) lines.push([null, x, x, '', 1, null]);
     bad(!lines.length, 'Your list is empty');
     // Only listed items: the customer agrees to the total and the payment now, and the shop just accepts.
-    const direct = b.method !== undefined, total = lines.reduce((s, [,,,, qty, price]) => s + qty * price, 0);
+    const fee = b.fulfilment === 'delivery' ? shop.delivery_fee : null, direct = b.method !== undefined, total = lines.reduce((s, [,,,, qty, price]) => s + qty * price, 0) + (fee || 0);
     if (direct) {
       bad(!METHODS.includes(b.method), 'Choose how you will pay');
       bad(lines.some(l => !l[5]) || b.total !== total, 'Prices or items changed. Check the total again', 409);
@@ -334,8 +334,8 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
       bad(b.method === 'khata' && !canKhata({ shop_id: shop.id, customer_id: req.uid, total }), 'This bill is more than your khata limit');
     }
     const id = tx(db, () => {
-      const oid = Number(run(`INSERT INTO orders(client_key,shop_id,customer_id,fulfilment,address,landmark,note,status,method,total,direct,code,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'placed',?,?,?,?,?,?)`,
-        key, shop.id, req.uid, b.fulfilment, address, landmark, note, direct ? b.method : null, direct ? total : null, direct ? 1 : 0, digits(4), now(), now()).lastInsertRowid);
+      const oid = Number(run(`INSERT INTO orders(client_key,shop_id,customer_id,fulfilment,address,landmark,note,status,method,total,direct,delivery_fee,code,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'placed',?,?,?,?,?,?,?)`,
+        key, shop.id, req.uid, b.fulfilment, address, landmark, note, direct ? b.method : null, direct ? total : null, direct ? 1 : 0, fee, digits(4), now(), now()).lastInsertRowid);
       for (const [pid, en, hi, size, qty, price] of lines) run('INSERT INTO order_lines(order_id,product_id,name_en,name_hi,size,asked_qty,asked_price,qty,price) VALUES(?,?,?,?,?,?,?,?,?)', oid, pid, en, hi, size, qty, price, qty, price);
       event(oid, 'placed', 'customer');
       return oid;
@@ -414,13 +414,13 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
   const shopFields = (b, old) => { const inHi = text(b?.nameHi, 60), name = text(b?.name, 60) || inHi, landmark = text(b?.landmark, 100, 'Enter a landmark near your shop'); const hi = (v, was, wasHi) => DEV.test(v) ? v : v === was ? wasHi : '';
     const keep = (v, was, wasHi) => wasHi && v === wasHi ? was : v;
     bad(!name, 'Enter your shop name');
-    return [keep(name, old?.name, old?.name_hi), DEV.test(inHi) ? inHi : hi(name, old?.name, old?.name_hi), localityOf(b?.locality), keep(landmark, old?.landmark, old?.landmark_hi), hi(landmark, old?.landmark, old?.landmark_hi), clock(b?.opens), clock(b?.closes), b?.delivers ? 1 : 0]; };
+    return [keep(name, old?.name, old?.name_hi), DEV.test(inHi) ? inHi : hi(name, old?.name, old?.name_hi), localityOf(b?.locality), keep(landmark, old?.landmark, old?.landmark_hi), hi(landmark, old?.landmark, old?.landmark_hi), clock(b?.opens), clock(b?.closes), b?.delivers ? 1 : 0, b?.deliveryFee === undefined ? old?.delivery_fee ?? null : b.deliveryFee === null ? null : int(b.deliveryFee, 0, MAX_MONEY, 'Enter a valid amount')]; };
   app.post('/api/my/shop', keeper, (req, res) => {
     bad(one('SELECT 1 x FROM shops WHERE owner_id=?', req.uid), 'You already have a shop');
-    run('INSERT INTO shops(name,name_hi,locality,landmark,landmark_hi,opens,closes,delivers,owner_id,delivery_code,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)', ...shopFields(req.body), req.uid, newDeliveryCode(), now());
+    run('INSERT INTO shops(name,name_hi,locality,landmark,landmark_hi,opens,closes,delivers,delivery_fee,owner_id,delivery_code,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)', ...shopFields(req.body), req.uid, newDeliveryCode(), now());
     res.json({});
   });
-  app.put('/api/my/shop', owner, (req, res) => { run('UPDATE shops SET name=?,name_hi=?,locality=?,landmark=?,landmark_hi=?,opens=?,closes=?,delivers=? WHERE id=?', ...shopFields(req.body, req.shop), req.shop.id); res.json({}); });
+  app.put('/api/my/shop', owner, (req, res) => { run('UPDATE shops SET name=?,name_hi=?,locality=?,landmark=?,landmark_hi=?,opens=?,closes=?,delivers=?,delivery_fee=? WHERE id=?', ...shopFields(req.body, req.shop), req.shop.id); res.json({}); });
   app.put('/api/my/shop/location', owner, (req, res) => { run('UPDATE shops SET lat=?,lng=? WHERE id=?', ...placeOf(req.body), req.shop.id); res.json({}); });
   app.post('/api/my/open', owner, (req, res) => { run('UPDATE shops SET is_open=? WHERE id=?', req.body?.open ? 1 : 0, req.shop.id); res.json({}); });
   if (deliveryApp) app.post('/api/my/delivery-code', owner, (req, res) => {
@@ -481,7 +481,7 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
   });
   act('quote', (o, b) => {
     const by = new Map((Array.isArray(b.lines) ? b.lines : []).map(l => [l?.id, l]));
-    let total = 0, any = false;
+    let total = o.delivery_fee || 0, any = false;
     const stock = []; // items the shop also wants marked finished, or that turned out to be there after all
     const next = q('SELECT id,product_id,available FROM order_lines WHERE order_id=?', o.id).map(({ id, product_id, available }) => {
       const l = by.get(id); bad(!l, 'Check every item first');
