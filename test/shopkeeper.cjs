@@ -9,6 +9,7 @@ const call = async (method, url, token, body) => { const r = await fetch(`${base
 (async () => {
   for (let i = 0; i < 50; i++) { try { if ((await fetch(base + '/api/me')).ok) break; } catch { /* starting */ } await new Promise(r => setTimeout(r, 100)); }
   const shop = (await call('POST', '/login', null, { phone: '1000000001', code: 'cholesamosa' })).token, buyer = (await call('POST', '/join', null, { phone: '1000000079', name: 'गीता देवी', locality: 'main-road' })).token;
+  await call('POST', '/my/password', shop, { password: 'dukaan-1' });
   await require('./all-day.cjs')(base, { 1000000001: 'cholesamosa', 1000000002: 'cholesamosa', 1000000003: 'cholesamosa' });
   const b = await chromium.launch(), errs = [];
   const phone = async (token, role) => { const p = await (await b.newContext({ viewport: { width: 360, height: 740 }, deviceScaleFactor: 2, hasTouch: true })).newPage(); p.setDefaultTimeout(12000); p.on('pageerror', e => errs.push(e.message)); await p.addInitScript(([t, r]) => { localStorage['rw.token'] = JSON.stringify(t); localStorage['rw.role'] = JSON.stringify(r); }, [token, role]); await p.goto(base); return p; };

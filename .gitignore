@@ -4,3 +4,8 @@ data
 deliver
 .wrangler
 .dev.vars*
+.gradle
+android/build
+*.apk
+*.jks
+*.keystore

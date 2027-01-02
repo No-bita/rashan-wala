@@ -10,7 +10,7 @@
     "start": "node --disable-warning=ExperimentalWarning server/index.js",
     "sample": "node --disable-warning=ExperimentalWarning test/sample.js",
     "report": "node --disable-warning=ExperimentalWarning server/report.js",
-    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-force-exit test/*.test.js",
     "build:site": "npm run build && node -e \"const f=require('fs');f.rmSync('dist/site',{recursive:true,force:true});f.cpSync('dist/main','dist/site',{recursive:true});f.cpSync('dist/team','dist/site/team',{recursive:true})\"",
     "restore": "node --disable-warning=ExperimentalWarning server/restore.js",
     "cloud": "wrangler dev",

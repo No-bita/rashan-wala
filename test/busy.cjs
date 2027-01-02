@@ -10,6 +10,7 @@ const call = async (method, url, token, body) => { const r = await fetch(`${base
   for (let i = 0; i < 50; i++) { try { if ((await fetch(base + '/api/me')).ok) break; } catch { /* starting */ } await new Promise(r => setTimeout(r, 100)); }
   await require('./all-day.cjs')(base, { 1000000001: 'cholesamosa' });
   const shop = (await call('POST', '/login', null, { phone: '1000000001', code: 'cholesamosa' })).token, names = ['गीता देवी', 'सीमा देवी', 'राजू कुमार'], buyers = [];
+  await call('POST', '/my/password', shop, { password: 'dukaan-1' });
   for (const [i, name] of names.entries()) buyers.push((await call('POST', '/join', null, { phone: `100000008${i}`, name, locality: 'main-road' })).token);
   const items = (await call('GET', '/shops/1', buyers[0])).items; let key = 0;
   const order = async (who, n = 1) => (await call('POST', '/orders', buyers[who], { key: `b${++key}`, shopId: 1, lines: items.slice(0, n).map(i => ({ productId: i.id, qty: 1 })), fulfilment: 'pickup' })).id;

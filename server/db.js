@@ -59,6 +59,10 @@ export function setUp(db) {
   if (!db.prepare("SELECT 1 x FROM pragma_table_info('orders') WHERE name='no_code'").get()) db.exec('ALTER TABLE orders ADD COLUMN no_code INTEGER NOT NULL DEFAULT 0');
   // not_received: 0 no, 1 the customer says so and the team has not closed it, 2 closed by the team.
   if (!db.prepare("SELECT 1 x FROM pragma_table_info('orders') WHERE name='not_received'").get()) db.exec('ALTER TABLE orders ADD COLUMN not_received INTEGER NOT NULL DEFAULT 0');
+  // The team's code is only for the first time. After that the shopkeeper has a password of their own.
+  if (!db.prepare("SELECT 1 x FROM pragma_table_info('users') WHERE name='own_password'").get()) db.exec('ALTER TABLE users ADD COLUMN own_password INTEGER NOT NULL DEFAULT 0');
+  // direct: the customer has agreed to the total and how to pay. A bill changed by the shop needs their approval again.
+  if (!db.prepare("SELECT 1 x FROM pragma_table_info('orders') WHERE name='direct'").get()) db.exec('ALTER TABLE orders ADD COLUMN direct INTEGER NOT NULL DEFAULT 0');
   db.exec('CREATE INDEX IF NOT EXISTS i_orders_not_received ON orders(id) WHERE not_received=1');
   if (!db.prepare("SELECT 1 x FROM pragma_table_info('khata_entries') WHERE name='client_key'").get()) db.exec('ALTER TABLE khata_entries ADD COLUMN client_key TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS i_khata_key ON khata_entries(shop_id, customer_id, client_key) WHERE client_key IS NOT NULL');
@@ -90,11 +94,19 @@ export function addUser(db, phone, name, now, referredBy = null) {
 }
 // Login codes are personal, shown to the team once and stored only as a hash.
 const hash = (code, salt) => crypto.scryptSync(code, salt, 32);
+export function setCode(db, userId, code, own) {
+  const salt = crypto.randomBytes(12).toString('hex');
+  db.prepare('UPDATE users SET code_salt=?,code_hash=?,own_password=? WHERE id=?').run(salt, hash(code, salt).toString('hex'), own, userId);
+}
 export function giveCode(db, userId) {
-  const code = String(crypto.randomInt(100000, 1000000)), salt = crypto.randomBytes(12).toString('hex');
-  db.prepare('UPDATE users SET code_salt=?,code_hash=? WHERE id=?').run(salt, hash(code, salt).toString('hex'), userId);
+  const code = String(crypto.randomInt(100000, 1000000)); setCode(db, userId, code, 0);
   db.prepare('DELETE FROM sessions WHERE user_id=?').run(userId);
   db.prepare('DELETE FROM push_phones WHERE user_id=?').run(userId);
   return code;
 }
 export const codeMatches = (u, code) => !!u?.code_hash && crypto.timingSafeEqual(hash(String(code), u.code_salt), Buffer.from(u.code_hash, 'hex'));
+// Empties everything people have added. The list of areas, categories and usual items stays.
+export function clearAll(db) {
+  db.exec(`PRAGMA defer_foreign_keys = ON; DELETE FROM push_phones; DELETE FROM push_last; DELETE FROM shop_activity; DELETE FROM khata_entries; DELETE FROM khata; DELETE FROM order_events; DELETE FROM order_lines; DELETE FROM orders;
+    DELETE FROM items; DELETE FROM sessions WHERE user_id IS NOT NULL OR delivery_shop_id IS NOT NULL; DELETE FROM access_requests; DELETE FROM login_tries; DELETE FROM shops; DELETE FROM users; DELETE FROM products WHERE starter=0`);
+}

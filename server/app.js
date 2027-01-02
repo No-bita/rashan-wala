@@ -4,7 +4,7 @@ import { exact, matches, prepare, words as wordsOf } from '../shared/search.js';
 import express from 'express';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { addUser, codeMatches, matchKey, tx } from './db.js';
+import { addUser, codeMatches, matchKey, tx, setCode } from './db.js';
 import { adminRoutes } from './admin.js';
 import { nearest } from '../shared/near.js';
 
@@ -35,11 +35,11 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
   };
   const changes = {
     'POST /api/orders': (r, sent) => sent.id && order({ params: sent }), 'POST /api/orders/:id/approve': order, 'POST /api/orders/:id/cancel': order, 'POST /api/orders/:id/not-received': order,
-    'POST /api/my/orders/:id/quote': r => { const o = order(r); return o && [...o, ...stock(r)]; }, 'POST /api/my/orders/:id/reject': order, 'POST /api/my/orders/:id/cancel': order, 'POST /api/my/orders/:id/pack': order, 'POST /api/my/orders/:id/handover': order,
+    'POST /api/my/orders/:id/quote': r => { const o = order(r); return o && [...o, ...stock(r)]; }, 'POST /api/my/orders/:id/accept': r => { const o = order(r); return o && [...o, ...stock(r)]; }, 'POST /api/my/orders/:id/reject': order, 'POST /api/my/orders/:id/cancel': order, 'POST /api/my/orders/:id/pack': order, 'POST /api/my/orders/:id/handover': order,
     'POST /api/khata/request': r => { const id = Number(r.body?.shopId); return id && [`s${id}`, `u${r.uid}`]; }, 'POST /api/khata/entries/:id/flag': entry, 'POST /api/my/khata/entries/:id/resolve': entry,
     'PUT /api/my/khata/:cid': khataOf, 'POST /api/my/khata/:cid/entries': khataOf, 'POST /api/my/items': stock, 'PATCH /api/my/items/:id': stock, 'DELETE /api/my/items/:id': stock,
     'PUT /api/me/location': r => [`u${r.uid}`], 'DELETE /api/me/location': r => [`u${r.uid}`],
-    'POST /api/match': none, 'POST /api/access': none, 'POST /api/my/alerts': none, 'DELETE /api/my/alerts': none, 'POST /api/my/alerts/test': none,
+    'POST /api/match': none, 'POST /api/who': none, 'POST /api/access': none, 'POST /api/my/alerts': none, 'DELETE /api/my/alerts': none, 'POST /api/my/alerts/test': none,
   };
   const kept = new Map(), count = new Map(), more = x => count.set(x, (count.get(x) || 0) + 1);
   const stamp = parts => [Math.floor(now() / 1_800_000), 'all', ...parts].map((x, i) => i ? count.get(x) || 0 : x).join();
@@ -110,8 +110,15 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
   };
   // BETA ONLY: a customer gives a name and number and is in. Nothing proves the number is theirs, so anyone who
   // types it sees that customer's orders and khata. Add a real check here before real customers use this.
+  // What a number is, so the app knows what to ask next. Only the shop's side is ever protected by the answer that follows.
+  app.post('/api/who', (req, res) => {
+    const phone = phoneOf(req.body?.phone); guard([[`who ${req.ip}`, 60]], () => false);
+    const u = one(`SELECT id,name,own_password,code_hash IS NOT NULL OR EXISTS(SELECT 1 FROM shops WHERE owner_id=u.id) shop,
+      EXISTS(SELECT 1 FROM orders WHERE customer_id=u.id) OR EXISTS(SELECT 1 FROM khata WHERE customer_id=u.id) OR EXISTS(SELECT 1 FROM sessions WHERE user_id=u.id AND by_code=0) buyer FROM users u WHERE phone=?`, phone);
+    res.json({ known: !!u?.name, shop: !!u?.shop, buyer: !!(u?.shop && u.buyer), own: !!(u?.shop && u.own_password) });
+  });
   app.post('/api/join', (req, res) => {
-    const b = req.body || {}, phone = phoneOf(b.phone), name = text(b.name, 60, 'Enter your name');
+    const b = req.body || {}, phone = phoneOf(b.phone), name = one(`SELECT name FROM users WHERE phone=? AND name<>''`, phone)?.name || text(b.name, 60, 'Enter your name');
     const locality = b.locality == null ? null : localityOf(b.locality), at = b.place ? placeOf(b.place) : null;
     guard([[`join ${req.ip}`, 60]], () => false);
     const id = tx(db, () => {
@@ -126,12 +133,19 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
   app.post('/api/login', (req, res) => {
     const phone = phoneOf(req.body?.phone), find = () => one('SELECT * FROM users WHERE phone=?', phone), code = String(req.body?.code ?? '').trim();
     // BETA ONLY: one code shared by all shopkeepers, for any number. Anyone who knows it can open any shop.
-    const shared = !!shopCode && code.toLowerCase() === shopCode.toLowerCase();
+    const shared = !!shopCode && code.toLowerCase() === shopCode.toLowerCase() && !one(`SELECT 1 x FROM settings WHERE key='live'`);
     guard([[`ip ${req.ip}`, 30], [`phone ${phone}`, 6]], () => shared || codeMatches(find(), code), 'Phone number or code is wrong');
     if (shared) addUser(db, phone, '', now());
     const u = find();
     joined(u, req.body?.ref);
     res.json({ token: session(u.id, null, 1) });
+  });
+  // Any other phone logged in to this shop has to use the new password.
+  app.post('/api/my/password', keeper, (req, res) => {
+    const p = String(req.body?.password ?? '').trim(), { phone } = one('SELECT phone FROM users WHERE id=?', req.uid);
+    bad(p.length < 6, 'Use at least 6 letters or numbers'); bad(p.length > 40, 'That text is too long');
+    bad(/^(.)\1+$/.test(p) || '01234567890'.includes(p) || p === phone || p.toLowerCase() === shopCode?.toLowerCase(), 'This password is too easy to guess');
+    tx(db, () => { setCode(db, req.uid, p, 1); run('DELETE FROM sessions WHERE user_id=? AND by_code=1 AND token<>?', req.uid, req.get('authorization').replace('Bearer ', '')); }); res.json({});
   });
   // Someone invited by a link asks the team for a code. The answer never says whether a number is already known.
   app.post('/api/access', (req, res) => {
@@ -148,9 +162,10 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
   app.post('/api/logout', (req, res) => { run('DELETE FROM sessions WHERE token=?', sessionOf(req).token); res.set('clear-site-data', '"cache"'); res.json({}); });
   app.get('/api/me', visitor, (req, res) => res.json({
     // The exact position is never sent back. Only the delivery app (v2) may read it.
-    user: one(`SELECT u.id,u.phone,u.name,u.locality,u.ref_code,u.located_at,(SELECT COUNT(*) FROM users r WHERE r.referred_by=u.id AND r.first_login_at IS NOT NULL) invited FROM users u WHERE id=?`, req.uid) || null, by_code: !!req.byCode,
+    user: one(`SELECT u.id,u.phone,u.name,u.locality,u.ref_code,u.located_at,(SELECT COUNT(*) FROM users r WHERE r.referred_by=u.id AND r.first_login_at IS NOT NULL) invited FROM users u WHERE id=?`, req.uid) || null, by_code: !!req.byCode, own_password: !!one('SELECT 1 x FROM users WHERE id=? AND own_password=1', req.uid),
     shop: req.byCode && one('SELECT id,name,name_hi,locality,landmark,landmark_hi,opens,closes,is_open,delivers,status,lat IS NOT NULL has_location FROM shops WHERE owner_id=?', req.uid) || null,
     categories: q('SELECT id,name_en,name_hi FROM categories ORDER BY sort'), localities: q('SELECT id,name_en,name_hi,pin FROM localities ORDER BY sort'),
+    testing: !one(`SELECT 1 x FROM settings WHERE key='live'`), // until the team removes the sample data
   }));
   const localityOf = v => { bad(!one('SELECT 1 x FROM localities WHERE id=?', String(v)), 'Choose your locality'); return String(v); };
   const placeOf = b => { const ok = (v, max) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= max; bad(!ok(b?.lat, 90) || !ok(b?.lng, 180) || !ok(b?.accuracy, 1e7), 'Your location could not be found'); return [b.lat, b.lng]; };
@@ -167,7 +182,7 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
   // ---- khata rules ----
   const balance = (shop, cust) => one(`SELECT COALESCE(SUM(CASE WHEN kind='udhar' THEN amount ELSE -amount END),0) b FROM khata_entries WHERE shop_id=? AND customer_id=?`, shop, cust).b;
   // Khata orders already agreed but not handed over also use up the limit.
-  const reserved = (shop, cust, except = 0) => one(`SELECT COALESCE(SUM(total),0) r FROM orders WHERE shop_id=? AND customer_id=? AND method='khata' AND status IN ('approved','packed','out') AND id<>?`, shop, cust, except).r;
+  const reserved = (shop, cust, except = 0) => one(`SELECT COALESCE(SUM(total),0) r FROM orders WHERE shop_id=? AND customer_id=? AND method='khata' AND (status IN ('approved','packed','out') OR status='placed' AND direct=1) AND id<>?`, shop, cust, except).r;
   const khataFor = (shop, cust, except = 0) => {
     const k = one('SELECT status,credit_limit FROM khata WHERE shop_id=? AND customer_id=?', shop, cust);
     if (!k) return null;
@@ -277,6 +292,8 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
     const s = known || one(`SELECT ${SHOP()} ${FROM} WHERE s.id=?`, o.shop_id);
     const v = { ...pub, customer: c, shop: s, lines: q('SELECT * FROM order_lines WHERE order_id=? ORDER BY id', o.id) };
     if (['packed', 'out'].includes(o.status)) v.khata_ok = canKhata(o, o.id);
+    // The shop decides on a khata order knowing what is due and what the limit is.
+    if (who === 'shop' && o.status === 'placed' && o.direct && o.method === 'khata') { v.khata = khataFor(o.shop_id, o.customer_id, o.id); v.khata_ok = canKhata(o, o.id); }
     if (who === 'customer') {
       if (['packed', 'out'].includes(o.status)) v.code = code;
       if (o.status === 'quoted') v.khata = khataFor(o.shop_id, o.customer_id);
@@ -309,9 +326,17 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
     }
     for (const x of extras) lines.push([null, x, x, '', 1, null]);
     bad(!lines.length, 'Your list is empty');
+    // Only listed items: the customer agrees to the total and the payment now, and the shop just accepts.
+    const direct = b.method !== undefined, total = lines.reduce((s, [,,,, qty, price]) => s + qty * price, 0);
+    if (direct) {
+      bad(!METHODS.includes(b.method), 'Choose how you will pay');
+      bad(lines.some(l => !l[5]) || b.total !== total, 'Prices or items changed. Check the total again', 409);
+      bad(total > MAX_MONEY, 'Enter a valid amount');
+      bad(b.method === 'khata' && !canKhata({ shop_id: shop.id, customer_id: req.uid, total }), 'This bill is more than your khata limit');
+    }
     const id = tx(db, () => {
-      const oid = Number(run(`INSERT INTO orders(client_key,shop_id,customer_id,fulfilment,address,landmark,note,status,code,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'placed',?,?,?)`,
-        key, shop.id, req.uid, b.fulfilment, address, landmark, note, digits(4), now(), now()).lastInsertRowid);
+      const oid = Number(run(`INSERT INTO orders(client_key,shop_id,customer_id,fulfilment,address,landmark,note,status,method,total,direct,code,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'placed',?,?,?,?,?,?)`,
+        key, shop.id, req.uid, b.fulfilment, address, landmark, note, direct ? b.method : null, direct ? total : null, direct ? 1 : 0, digits(4), now(), now()).lastInsertRowid);
       for (const [pid, en, hi, size, qty, price] of lines) run('INSERT INTO order_lines(order_id,product_id,name_en,name_hi,size,asked_qty,asked_price,qty,price) VALUES(?,?,?,?,?,?,?,?,?)', oid, pid, en, hi, size, qty, price, qty, price);
       event(oid, 'placed', 'customer');
       return oid;
@@ -446,6 +471,15 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
     res.json([...ids].sort((a, b) => b - a).map(i => view(one('SELECT * FROM orders WHERE id=?', i), 'shop', shop)));
   });
   const act = (name, fn) => app.post(`/api/my/orders/:id/${name}`, owner, (req, res) => { fn(shopOrder(req.params.id, req.shop.id), req.body || {}); res.json({}); });
+  // The customer has already agreed to this exact bill, so accepting it is enough.
+  act('accept', (o, b) => {
+    bad(!o.direct, 'Check every item first');
+    // `checked` means the shopkeeper looked at each item, so one marked finished by mistake is back.
+    const gone = o.status === 'placed' ? q('SELECT l.product_id id FROM order_lines l LEFT JOIN items i ON i.product_id=l.product_id AND i.shop_id=? WHERE l.order_id=? AND COALESCE(i.in_stock,0)=0', o.shop_id, o.id) : [];
+    bad(gone.length && b.checked !== true, 'An item is marked finished. Check the items first', 409);
+    bad(o.status === 'placed' && o.method === 'khata' && !canKhata(o, o.id), 'Khata is not allowed for this bill');
+    tx(db, () => { move(o, ['placed'], 'approved', 'shop'); for (const g of gone) if (run('UPDATE items SET in_stock=1,updated_at=? WHERE shop_id=? AND product_id=?', now(), o.shop_id, g.id).changes) active(o.shop_id, 'stock'); });
+  });
   act('quote', (o, b) => {
     const by = new Map((Array.isArray(b.lines) ? b.lines : []).map(l => [l?.id, l]));
     let total = 0, any = false;
@@ -462,7 +496,7 @@ export function createApp(db, { adminCode, shopCode, now = Date.now, dist, deliv
     bad(total > MAX_MONEY, 'Enter a valid amount');
     tx(db, () => {
       for (const [id, qty, price] of next) qty === null ? run('UPDATE order_lines SET available=0 WHERE id=?', id) : run('UPDATE order_lines SET qty=?,price=?,available=1 WHERE id=?', qty, price, id);
-      move(o, ['placed', 'quoted'], 'quoted', 'shop', { total });
+      move(o, ['placed', 'quoted', 'approved'], 'quoted', 'shop', { total, direct: 0 });
       for (const [on, pid] of stock) if (run('UPDATE items SET in_stock=?,updated_at=? WHERE shop_id=? AND product_id=? AND in_stock<>?', on, now(), o.shop_id, pid, on).changes) active(o.shop_id, 'stock');
     });
   });

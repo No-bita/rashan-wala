@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+  <string name="app">राशन-वाला</string>
+  <color name="green">#15803d</color>
+  <color name="white">#ffffff</color>
+  <style name="App" parent="@android:style/Theme.Material.Light.NoActionBar">
+    <item name="android:statusBarColor">@color/green</item>
+    <item name="android:navigationBarColor">@color/white</item>
+    <item name="android:windowLightNavigationBar" tools:targetApi="27">true</item>
+    <item name="android:windowOptOutEdgeToEdgeEnforcement" tools:targetApi="35">true</item>
+    <item name="android:windowBackground">@color/green</item>
+    <item name="android:colorAccent">@color/green</item>
+  </style>
+</resources>

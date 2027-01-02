@@ -1,11 +1,12 @@
 import { matches, prepare, words } from '../../shared/search.js';
 import { useContext, useEffect, useRef, useState } from 'react';
-import { Banknote, Check, ChevronRight, CircleCheck, ClipboardList, Clock, Globe, House, LocateFixed, MapPin, NotebookText, Phone, Plus, ReceiptText, ShoppingBasket, Smartphone, Store, UserRound, X } from 'lucide-react';
-import { Btn, Field, Form, LangPick, Note, Pack, Sheet, State, Stepper, Sure, day, far, hoursOf, landmarkOf, locate, mapsLink, methodName, nameOf, placeName, pop, rs, shopName, sizeOf, t, toast, useAlert, usePop, when } from '../../shared/core.jsx';
+import { Banknote, Check, ChevronRight, CircleCheck, ClipboardList, Clock, Globe, House, LocateFixed, LogOut, MapPin, NotebookText, Phone, Plus, ReceiptText, ShoppingBasket, Smartphone, Store, UserRound, X } from 'lucide-react';
+import { Btn, Field, Form, hush, LangPick, Note, Pack, Sheet, State, Stepper, Sure, day, far, hoursOf, landmarkOf, locate, mapsLink, methodName, nameOf, placeName, pop, rs, shopName, sizeOf, t, toast, useAlert, usePop, when } from '../../shared/core.jsx';
 import { Me, STATUS, address, api, basket, clearBasket, count, editBasket, go, role, setQty, signOut, spot, token, useLive, useRoute } from './session.js';
 import { nearest } from '../../shared/near.js';
 import { Localities, SignUp } from './signup.jsx';
-import { Cats, Choice, Lines, SearchBox, Tabs, Top, finder } from './parts.jsx';
+import { Login } from './login.jsx';
+import { Cats, Choice, Hero, Lines, SearchBox, Tabs, Top, finder } from './parts.jsx';
 import { Entry } from './khata.jsx';
 import { Invite } from './invite.jsx';
 
@@ -32,7 +33,12 @@ export function Customer() {
   </div>;
 }
 
-const SignUpTab = ({ page }) => <main className="main page"><h1>{page === 'khata' ? t('My khata') : page === 'me' ? t('Profile') : t('Orders')}</h1><SignUp label={t('Continue')} />{page === 'me' && <><h2>{t('Language')}</h2><LangPick /><Btn kind="sell" onClick={() => { go('/'); role.set('shop'); }}><Store size={22} />{t('Switch to shopkeeper')}</Btn></>}</main>;
+function SignUpTab({ page }) {
+  const [at, set] = useState({ step: 'number' }), first = at.step === 'number';
+  return <main className="main page"><h1>{page === 'khata' ? t('My khata') : page === 'me' ? t('Profile') : t('Orders')}</h1>
+    <Login side="buy" at={at} set={set} intro={<Hero title={t('Enter your phone number')} text={page === 'khata' ? t('Then your khata shows here.') : page === 'me' ? t('The shop uses this to know whose order it is.') : t('Then your orders show here.')} />} />
+    {page === 'me' && first && <><h2>{t('Language')}</h2><LangPick /></>}</main>;
+}
 
 // Locality is one tap. The phone's current position is optional.
 function Place() {
@@ -107,22 +113,35 @@ function BasketOf({ id }) {
   </>}</State></main>{shop && <div className="foot"><Btn disabled={!shop.is_open || (!(have.length && !other) && !extras.length)} onClick={() => go('/checkout')}>{shop.is_open ? t('Continue') : t('Closed now')}</Btn></div>}</>;
 }
 
+const Pay = ({ value, set, khata: k, total }) => <><Choice name={t('How will you pay?')} value={value} set={set} options={[{ id: 'cash', Icon: Banknote, label: t('Cash') }, { id: 'upi', Icon: Smartphone, label: t('UPI') }, k?.status === 'approved' && { id: 'khata', Icon: NotebookText, label: t('Khata'), sub: k.left < total ? t('Over the limit. {p} left', { p: rs(k.left) }) : t('{p} left', { p: rs(k.left) }), off: k.left < total }]} />{value !== 'khata' && <small>{t('Pay the shop directly when you get your items.')}</small>}</>;
 function Checkout({ reload }) { const b = basket.use(); return b.shop ? <Send id={b.shop.id} reload={reload} /> : <Basket />; }
+const CHANGED = 'Prices or items changed. Check the total again';
 function Send({ id, reload }) {
-  const { live, b, shop, have } = useBasketShop(id), [how, setHow] = useState(null), [draft, setDraft] = useState(null), [asking, setAsking] = useState(false), home = address.get(), way = how || (shop?.delivers ? 'delivery' : 'pickup');
+  const { live, b, shop, have, total } = useBasketShop(id), things = [...have.map(l => l.p), ...b.extras.map(() => ({}))], [how, setHow] = useState(null), [paid, setPaid] = useState(null), [draft, setDraft] = useState(null), [asking, setAsking] = useState(false), home = address.get(), way = how || (shop?.delivers ? 'delivery' : 'pickup');
+  // Only listed items: the price is known, so the customer agrees to it here and is asked again only if the shop changes something.
+  const direct = have.length > 0 && !b.extras.length, khata = live.data?.khata, method = paid === 'khata' && !(khata?.left >= total) ? null : paid, pay = useRef();
+  const sendIt = direct ? t('Send order of {p}', { p: rs(total) }) : t('Send order to shop');
   const send = async f => {
-    const r = await api('POST', '/orders', { key: b.key, shopId: shop.id, lines: have.map(l => ({ productId: l.id, qty: l.qty })), extras: b.extras, askMissing: true, fulfilment: way, address: f.address, landmark: f.landmark, note: f.note });
-    go(`/order/${r.id}`); clearBasket(); reload();
+    const r = await api('POST', '/orders', { ...(direct && { method, total }), key: b.key, shopId: shop.id, lines: have.map(l => ({ productId: l.id, qty: l.qty })), extras: b.extras, askMissing: true, fulfilment: way, address: f.address, landmark: f.landmark, note: f.note }).catch(async e => {
+      // Back to where the new total and the payment are shown. The warning would close together with the sign-up page, so it is said here.
+      if (e.message === CHANGED) { await live.reload(); if (asking) { setAsking(false); toast(t(CHANGED), 'bad'); } } throw e; });
+    hush(); go(`/order/${r.id}`); clearBasket(); reload();
   };
-  if (asking) return <><Top back={() => setAsking(false)} title={t('Your name and phone number')} sub={shop && shopName(shop)} /><main className="main"><SignUp label={t('Send order to shop')} then={() => send(draft)} /></main></>;
-  return <><Top back="/basket" title={t('How will you get it?')} sub={shop && shopName(shop)} /><main className="main"><State live={live}>{shop && <Form label={token.get() ? t('Send order to shop') : t('Continue')} onSubmit={async f => {
+  if (asking) return <><Top back={() => setAsking(false)} title={t('Your name and phone number')} sub={shop && shopName(shop)} /><main className="main has-foot">
+    <div className="card mint"><div className="row"><div className="grow"><h3>{t('Your order')}</h3><small>{t('{n} items', { n: have.length + b.extras.length })} · {way === 'delivery' ? t('Home delivery') : t('Pick up')}</small></div>{total > 0 ? <span className="amt total">{rs(total)}<small>{direct && method ? methodName(method) : t('Estimated total')}</small></span> : <small>{t('Price from shop')}</small>}</div>
+      <div className="packs" aria-hidden="true">{things.slice(0, things.length > 5 ? 4 : 5).map((p, i) => <Pack key={i} p={p} />)}{things.length > 5 && <b>+{things.length - 4}</b>}</div></div>
+    <SignUp dock label={sendIt} then={() => send(draft)} /></main></>;
+  return <><Top back="/basket" title={t('How will you get it?')} sub={shop && shopName(shop)} /><main className="main"><State live={live}>{shop && <Form label={!token.get() ? t('Continue') : sendIt} onSubmit={async f => {
+    if (direct && !method) { pay.current.scrollIntoView({ block: 'center' }); pop(pay.current, 0.97); throw new Error('Choose how you will pay'); }
     if (way === 'delivery') address.set({ address: f.address, landmark: f.landmark });
     if (token.get()) return send(f);
-    setDraft(f); setAsking(true); scrollTo(0, 0); }}>
+    hush(); setDraft(f); setAsking(true); scrollTo(0, 0); }}>
     <Choice name={t('How will you get it?')} value={way} set={setHow} options={[{ id: 'delivery', Icon: House, label: t('Home delivery'), sub: shop.delivers ? t('The shop brings it home') : t('This shop does not deliver'), off: !shop.delivers }, { id: 'pickup', Icon: Store, label: t('Pick up'), sub: t('You collect it') }]} />
     {way === 'delivery' && <><Field label={t('Home address')} name="address" maxLength={300} required defaultValue={home.address} /><Field label={t('Landmark')} placeholder={t('Like: near Shiv Mandir')} name="landmark" maxLength={100} defaultValue={home.landmark} /></>}
     <Field label={t('Note for the shop')} placeholder={t('Like: after 5 pm')} name="note" maxLength={300} defaultValue={draft?.note} />
-    <div className="card mint"><div className="row"><i className="ic"><ReceiptText /></i><p className="grow">{t('The shop first sends a final bill. Nothing is packed until you approve it.')}</p></div></div></Form>}</State></main></>;
+    {direct && <section className="group" ref={pay}><h2>{t('How will you pay?')}</h2><Pay value={method} set={setPaid} khata={khata} total={total} />
+      <div className="card row"><h3 className="grow">{t('Total')}</h3><span className="amt total">{rs(total)}</span></div></section>}
+    <div className="card mint"><div className="row"><i className="ic"><ReceiptText /></i><p className="grow">{direct ? t('The shop accepts and packs it. You are asked again only if the shop changes something.') : t('The shop first sends a final bill. Nothing is packed until you approve it.')}</p></div></div></Form>}</State></main></>;
 }
 
 function Orders({ live }) {
@@ -134,27 +153,30 @@ function Orders({ live }) {
 }
 
 const STEPS = { placed: 1, quoted: 2, approved: 3, packed: 4, out: 4, done: 5 };
-const Track = ({ o, box }) => { const at = STEPS[o.status]; return <ol className="card track" ref={box}>{[t('Order to shop'), t('Final bill from shop'), t('Your approval'), t('Packing'), t('Items to you')].map((x, i) => <li key={x} className={i < at ? 'dn' : i === at ? 'nw' : ''} aria-current={i === at ? 'step' : undefined}><i>{i < at && <Check size={16} />}</i>{x}</li>)}</ol>; };
+const stepOf = o => o.direct ? { placed: 1, approved: 2, packed: 3, out: 3, done: 4 }[o.status] : STEPS[o.status];
+const Track = ({ o, box }) => { const at = stepOf(o); return <ol className="card track" ref={box}>{(o.direct ? [t('Order to shop'), t('Shop accepts'), t('Packing'), t('Items to you')] : [t('Order to shop'), t('Final bill from shop'), t('Your approval'), t('Packing'), t('Items to you')]).map((x, i) => <li key={x} className={i < at ? 'dn' : i === at ? 'nw' : ''} aria-current={i === at ? 'step' : undefined}><i>{i < at && <Check size={16} />}</i>{x}</li>)}</ol>; };
 
 function Order({ id, reloadAll }) {
-  const [over, setOver] = useState(false), live = useLive(`/orders/${id}`, over ? 600_000 : 8000, over), o = live.data, [method, set] = useState(null), [sure, setSure] = useState(false), [lost, setLost] = useState(false), step = useRef(), track = useRef(), pay = useRef();
+  const [over, setOver] = useState(false), live = useLive(`/orders/${id}`, over ? 600_000 : 8000, over), o = live.data, [picked, set] = useState(null), [sure, setSure] = useState(false), [lost, setLost] = useState(false), step = useRef(), track = useRef(), pay = useRef();
   // Only when the order really moves on: the finished steps and the new one show themselves in turn.
-  useEffect(() => { const now = STEPS[o?.status], old = step.current; step.current = now || old; if (old && now > old) [...track.current?.querySelectorAll('i') || []].slice(old, now + 1).forEach((el, i) => pop(el, 0.6, i * 80)); }, [o?.status]);
+  useEffect(() => { const now = o && stepOf(o), old = step.current; step.current = now || old; if (old && now > old) [...track.current?.querySelectorAll('i') || []].slice(old, now + 1).forEach((el, i) => pop(el, 0.6, i * 80)); }, [o?.status]);
   useEffect(() => setOver(!!o && OVER.includes(o.status)), [o?.status]);
   const post = async (p, b) => { try { await api('POST', `/orders/${id}/${p}`, b); } finally { await live.reload(); reloadAll(); } };
   const bill = o && <details className="card" open={!!o?.code}><summary>{t('See items')} · {t('{n} items', { n: o.lines.length })}<ChevronRight /></summary><Lines o={o} /></details>;
-  const k = o?.khata, quoted = o?.status === 'quoted', stop = <Btn kind="stop" onClick={() => setSure(true)}>{t('Cancel order')}</Btn>, pays = o?.method === 'khata' ? t('{p} will go to khata', { p: rs(o.total) }) : o && t('Pay {p} by {m}', { p: rs(o.total || 0), m: methodName(o.method) });
+  // What they chose before the shop changed the bill stays chosen, if it still fits.
+  const k = o?.khata, choice = picked || o?.method, method = choice === 'khata' && !(k?.left >= o.total) ? null : choice || null, quoted = o?.status === 'quoted', stop = <Btn kind="stop" onClick={() => setSure(true)}>{t('Cancel order')}</Btn>, pays = o?.method === 'khata' ? t('{p} will go to khata', { p: rs(o.total) }) : o && t('Pay {p} by {m}', { p: rs(o.total || 0), m: methodName(o.method) });
   return <><Top back="/orders" title={o ? t(STATUS(o)) : t('Order {n}', { n: id })} sub={o && `${t('Order {n}', { n: o.id })} · ${shopName(o.shop)}`} /><main className={`main ${quoted ? 'has-foot high' : ''}`}><State live={live}>{o && <>
-    {o.status === 'placed' && <div className="card cen"><i className="big"><Clock size={40} /></i><h2>{t('Order sent')}</h2><p>{t('The final bill will appear here.')}</p></div>}
+    {o.status === 'placed' && <div className="card cen"><i className="big"><Clock size={40} /></i><h2>{t('Order sent')}</h2><p>{o.direct ? t('The shop will accept it soon.') : t('The final bill will appear here.')}</p></div>}
     {o.code && <div className="codebox"><small>{t('Your code')}</small><b>{o.code}</b><small>{t('Give this code only after you get your items.')}</small></div>}
     {o.code && <div className="card"><h3>{t('Check before you give the code')}</h3><ol className="todo">{[t('Match every item and its quantity with the bill below.'), t('Packets should be sealed. Check the expiry date.'), o.method === 'khata' ? t('Do not pay now. {p} goes to your khata.', { p: rs(o.total) }) : t('Pay only {p}, the amount on the bill.', { p: rs(o.total) }), t('Tell the code last, when everything is right.')].map(x => <li key={x}>{x}</li>)}</ol><small>{t('Something missing or wrong? Tell the shopkeeper before giving the code.')}</small></div>}
     {o.code && bill}
     {o.reason && <div className="card"><small>{t('Shop says')}</small><h3>{t(o.reason)}</h3></div>}
+    {quoted && o.method && <div className="card gold"><h3>{t('The shop has changed your order')}</h3><p>{t('Check the new bill. Nothing is packed until you approve it.')}</p></div>}
     {quoted && <><Lines o={o} pictures={Pack} /><section className="group" ref={pay}><h2>{t('How will you pay?')}</h2>
-      <Choice name={t('How will you pay?')} value={method} set={set} options={[{ id: 'cash', Icon: Banknote, label: t('Cash') }, { id: 'upi', Icon: Smartphone, label: t('UPI') }, k?.status === 'approved' && { id: 'khata', Icon: NotebookText, label: t('Khata'), sub: k.left < o.total ? t('Over the limit. {p} left', { p: rs(k.left) }) : t('{p} left', { p: rs(k.left) }), off: k.left < o.total }]} />{method !== 'khata' && <small>{t('Pay the shop directly when you get your items.')}</small>}</section></>}
+      <Pay value={method} set={set} khata={k} total={o.total} /></section></>}
     {!quoted && !['cancelled', 'rejected'].includes(o.status) && <Track o={o} box={track} />}
     {['cancelled', 'rejected'].includes(o.status) && <Btn onClick={() => go('/')}>{t('See shops')}</Btn>}
-    {['approved', 'packed', 'out'].includes(o.status) && <div className="card"><div className="row"><i className="ic">{o.method === 'khata' ? <NotebookText /> : <Banknote />}</i><h3 className="grow">{pays}</h3></div></div>}
+    {(['approved', 'packed', 'out'].includes(o.status) || o.status === 'placed' && o.direct > 0) && <div className="card"><div className="row"><i className="ic">{o.method === 'khata' ? <NotebookText /> : <Banknote />}</i><h3 className="grow">{pays}</h3></div></div>}
     {o.status === 'done' && <div className="card"><h3>{o.method === 'khata' ? t('{p} added to khata', { p: rs(o.total) }) : t('Paid {p} by {m}', { p: rs(o.total), m: methodName(o.method) })}</h3>{o.method !== 'khata' && <p>{o.payment_state === 'confirmed' ? t('The shop has confirmed your payment.') : o.payment_state === 'missing' ? t('The shop says this payment has not reached them. Please talk to the shop.') : t('Waiting for the shop to confirm the payment.')}</p>}</div>}
     {o.no_code > 0 && <div className="card gold"><h3>{t('Finished without your code')}</h3>{o.not_received === 1 ? <><p>{t('You said the items did not arrive. The shop and our team can see this.')}</p><Btn kind="line" onClick={() => post('not-received', { received: true })}>{t('I got the items now')}</Btn></>
       : o.not_received === 2 ? <p>{t('You said the items did not arrive. Our team has closed this.')}</p>
@@ -192,11 +214,12 @@ function Wrong({ e, k, close, done }) {
       {why === '' && <Field label={t('Say what is wrong')} name="note" maxLength={200} required autoFocus />}<small>{t('The entry is not deleted. Any correction is shown to both of you.')}</small></Form></main></>;
 }
 
+// Who you are, what you set, where else you can go, and leaving. Every row is one big button, except the language, which shows both choices in their own words.
 function Profile() {
-  const me = useContext(Me), [sheet, set] = useState(false), at = me.user.located_at;
-  return <main className="main page"><h1 className="hide">{t('Profile')}</h1><div className="card shop"><i className="ic lg"><UserRound size={30} /></i><div className="grow"><h2>{me.user.name}</h2><small>{me.user.phone}</small></div></div>
-    <div className="rows"><div className="row"><MapPin className="yes" /><div className="grow"><h3>{t('Your locality')}</h3><small>{me.user.locality ? nameOf(me.localities.find(l => l.id === me.user.locality)) : t('Not chosen yet')}</small><small>{at ? t('Current location saved: {x}', { x: when(at) }) : t('Current location not shared')}</small></div><button className="link" aria-label={`${t('Change')}: ${t('Your locality')}`} onClick={() => go('/place')}>{t('Change')}</button></div>
-      <div className="row"><Globe className="yes" /><div className="grow"><h3>{t('Language')}</h3><small>{t('English')}</small></div><button className="link" aria-label={`${t('Change')}: ${t('Language')}`} onClick={() => set(true)}>{t('Change')}</button></div></div>
-    <Invite /><Btn kind="sell" onClick={() => { go('/'); role.set('shop'); }}><Store size={22} />{t('Switch to shopkeeper')}</Btn><Sure label={t('Log out')} title={t('Log out?')} yes={t('Yes, log out')} note={count(basket.get()) > 0 && t('The items in your basket will be removed.')} go={signOut} />
-    {sheet && <Sheet title={t('Language')} close={() => set(false)}><LangPick /></Sheet>}</main>;
+  const me = useContext(Me), at = me.user.located_at, area = me.localities.find(l => l.id === me.user.locality);
+  return <main className="main page"><h1>{t('Profile')}</h1><div className="card mint shop"><i className="ic lg"><UserRound size={30} /></i><div className="grow"><h2>{me.user.name}</h2><b className="tel">{me.user.phone?.replace(/^(\d{5})(\d{5})$/, '$1 $2')}</b></div></div>
+    <div className="rows"><button className="row" onClick={() => go('/place')}><i className="ic"><MapPin /></i><div className="grow"><h3>{t('Your place')}</h3>{area && <small>{nameOf(area)}</small>}<small>{at ? t('Current location saved: {x}', { x: when(at) }) : area ? null : t('Not chosen yet')}</small></div><ChevronRight /></button>
+      <div><div className="row"><i className="ic"><Globe /></i><h3 className="grow">{t('Language')}</h3></div><LangPick /></div></div>
+    <div className="rows"><Invite row /><button className="row" onClick={() => { go('/'); role.set('shop'); }}><i className="ic o"><Store /></i><div className="grow"><h3>{t('Switch to shopkeeper')}</h3><small>{t('Your items, orders and khata')}</small></div><ChevronRight /></button></div>
+    <div className="rows"><Sure row label={<><i className="ic no"><LogOut /></i><h3 className="grow">{t('Log out')}</h3></>} title={t('Log out?')} yes={t('Yes, log out')} note={count(basket.get()) > 0 && t('The items in your basket will be removed.')} go={signOut} /></div></main>;
 }

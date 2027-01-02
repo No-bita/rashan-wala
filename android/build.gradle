@@ -1,0 +1,24 @@
+plugins { id 'com.android.application' version '8.13.2' }
+
+android {
+  namespace 'com.rashanwala.app'
+  compileSdk 36
+  buildToolsVersion '35.0.1'
+  defaultConfig {
+    applicationId 'com.rashanwala.app'
+    minSdk 26
+    targetSdk 35
+    versionCode 1 // Add one for every new APK, or phones refuse the update.
+    versionName '1.0'
+  }
+  androidResources { localeFilters += ['en', 'hi'] }
+  sourceSets.main { manifest.srcFile 'AndroidManifest.xml'; java.srcDirs = ['src']; res.srcDirs = ['res'] }
+  compileOptions { sourceCompatibility 17; targetCompatibility 17 }
+  signingConfigs { release { storeFile file(System.getenv('KEY') ?: 'KEY-is-not-set'); storePassword System.getenv('KEYPASS'); keyAlias System.getenv('KEYALIAS') ?: 'a'; keyPassword System.getenv('KEYPASS') } }
+  buildTypes { release { minifyEnabled true; shrinkResources true; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'); signingConfig signingConfigs.release } }
+}
+
+dependencies {
+  implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0'
+  implementation 'com.google.androidbrowserhelper:locationdelegation:1.1.2'
+}

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { addUser, giveCode, tx } from './db.js';
+import { addUser, clearAll, giveCode, tx } from './db.js';
 import { dump } from './backup.js';
 
 // The team page: approve shops, hand out login codes and fill in Hindi names.
@@ -13,7 +13,10 @@ export function adminRoutes(app, { db, q, one, run, now, adminCode, guard, sessi
     res.json({ token });
   });
   const team = (req, _r, next) => { const s = sessionOf(req); if (!s.is_admin || now() - s.created_at > 12 * 3600_000) throw new Fail(401, 'Please log in again'); next(); };
+  // Made-up people have numbers starting with 1. Any other number is shown to the team, who must confirm it was only a test.
+  const real = () => q(`SELECT phone FROM users WHERE phone NOT LIKE '1%' UNION SELECT phone FROM access_requests WHERE phone NOT LIKE '1%' ORDER BY phone`).map(p => p.phone);
   app.get('/api/team', team, (_req, res) => res.json({
+    testing: one(`SELECT 1 x FROM settings WHERE key='live'`) ? null : { real: real() },
     shops: q(`SELECT s.id,s.name,s.name_hi,s.landmark,s.landmark_hi,s.status,s.lat IS NOT NULL has_location,l.name_en locality,u.name owner,u.phone,(SELECT COUNT(*) FROM items i WHERE i.shop_id=s.id) items,(SELECT COUNT(*) FROM push_phones p WHERE p.user_id=u.id) alert_phones,a.at alert_at,a.result alert_result
       FROM shops s LEFT JOIN push_last a ON a.user_id=s.owner_id JOIN users u ON u.id=s.owner_id JOIN localities l ON l.id=s.locality ORDER BY s.status='pending' DESC,s.id DESC`),
     reports: q(`SELECT o.id,o.total,o.method,o.fulfilment,o.address,o.updated_at finished,(SELECT MAX(at) FROM order_events e WHERE e.order_id=o.id AND e.event='not_received') at,c.name customer,c.phone customer_phone,s.name shop,u.phone shop_phone
@@ -43,6 +46,13 @@ export function adminRoutes(app, { db, q, one, run, now, adminCode, guard, sessi
     }));
   });
   app.get('/api/team/backup', team, (_req, res) => res.json(dump(db, now())));
+  // Once only: empties the test shops and orders, logs everyone but the team out, and ends the shared shopkeeper code.
+  app.post('/api/team/go-live', team, (req, res) => {
+    tx(db, () => {
+      bad(one(`SELECT 1 x FROM settings WHERE key='live'`), 'This was already done', 409); bad(real().some(p => !req.body?.tests?.includes(p)), 'Someone new has joined. Look at the numbers again', 409);
+      bad(req.body?.sure !== true, 'Confirm first'); clearAll(db); run(`INSERT INTO settings VALUES('live','1')`);
+    }); res.json({});
+  });
   app.delete('/api/team/requests/:phone', team, (req, res) => { run('DELETE FROM access_requests WHERE phone=?', req.params.phone); res.json({}); });
   app.post('/api/team/products/:id', team, (req, res) => { run('UPDATE products SET name_hi=? WHERE id=? AND starter=0', hindi(req.body?.name_hi, 'item name'), Number(req.params.id) || 0); res.json({}); });
 }

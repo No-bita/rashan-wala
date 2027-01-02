@@ -97,7 +97,34 @@ run('a sent bill can be corrected until the customer approves it', async ({ asha
   assert.equal((await asha('POST', `/orders/${id}/approve`, { method: 'cash', total: seen.total, sent: seen.updated_at })).s, 409, 'same total, but not the bill they saw');
   await quote(id, { price: 25000 }); const o = (await asha('GET', `/orders/${id}`)).d; assert.equal(o.total, 50000);
   assert.equal((await asha('POST', `/orders/${id}/approve`, { method: 'cash', total: o.total, sent: o.updated_at })).s, 200);
-  assert.equal((await quote(id, { price: 1000 })).s, 409, 'fixed once approved'); assert.equal((await asha('GET', `/orders/${id}`)).d.total, 50000);
+  assert.equal((await quote(id, { price: 1000 })).s, 200, 'may change until packed'); assert.equal((await ram('POST', `/my/orders/${id}/pack`)).s, 409, 'but not packed until approved again');
+  const again = (await asha('GET', `/orders/${id}`)).d; await asha('POST', `/orders/${id}/approve`, { method: 'cash', total: again.total, sent: again.updated_at }); await ram('POST', `/my/orders/${id}/pack`);
+  assert.equal((await quote(id, { price: 900 })).s, 409, 'fixed once packed'); assert.equal((await asha('GET', `/orders/${id}`)).d.total, again.total);
+});
+
+run('only listed items: agreed at checkout, accepted with one tap, asked again only if the shop changes it', async ({ asha, imran, ram, gupta }) => {
+  const its = (await asha('GET', '/shops/1')).d.items.filter(i => i.in_stock), [a] = its, get = async id => (await asha('GET', `/orders/${id}`)).d; let n = 0;
+  const send = (extra, who = asha) => who('POST', '/orders', { key: `d${++n}`, shopId: 1, lines: [{ productId: a.id, qty: 2 }], fulfilment: 'pickup', askMissing: true, method: 'cash', total: a.price * 2, ...extra }), accept = (id, b) => ram('POST', `/my/orders/${id}/accept`, b);
+  for (const [bad, s] of [[{ total: 1 }, 409], [{ total: undefined }, 409], [{ method: 'card' }, 400], [{ method: null }, 400], [{ extras: ['6 lemons'] }, 409], [{ method: 'khata' }, 400]]) assert.equal((await send(bad)).s, s, JSON.stringify(bad));
+  assert.equal((await asha('GET', '/orders')).d.length, 0, 'none of those became orders');
+  const { id } = (await send()).d; let o = await get(id); assert.deepEqual([o.status, o.method, o.total, o.direct], ['placed', 'cash', a.price * 2, 1]);
+  assert.equal((await gupta('POST', `/my/orders/${id}/accept`)).s, 404, 'not another shop'); assert.equal((await ram('POST', `/my/orders/${id}/pack`)).s, 409, 'accepted first');
+  assert.equal((await accept(id)).s, 200); assert.equal((await get(id)).status, 'approved'); assert.equal((await accept(id)).s, 409);
+  // While packing, the shop changes it: the customer must agree again, and it cannot be accepted for them
+  const line = o.lines[0].id; await ram('POST', `/my/orders/${id}/quote`, { lines: [{ id: line, available: true, qty: 1, price: a.price }] });
+  o = await get(id); assert.deepEqual([o.status, o.direct, o.total, o.method], ['quoted', 0, a.price, 'cash']); assert.equal((await accept(id)).s, 400); assert.equal((await ram('POST', `/my/orders/${id}/pack`)).s, 409);
+  assert.equal((await asha('POST', `/orders/${id}/approve`, { method: 'upi', total: o.total, sent: o.updated_at })).s, 200); assert.equal((await ram('POST', `/my/orders/${id}/pack`)).s, 200);
+  // Typed items have no price, so they are never accepted without a bill
+  const typed = (await send({ method: undefined, total: undefined, extras: ['6 lemons'] })).d.id; assert.equal((await accept(typed)).s, 400);
+  // Finished after ordering: only accepted once the shopkeeper has looked
+  const f = (await send()).d.id, mine = (await ram('GET', '/my/items')).d.items.find(i => i.product_id === a.id); await ram('PATCH', `/my/items/${mine.id}`, { inStock: false });
+  assert.equal((await accept(f)).s, 409); assert.equal((await send()).s, 409, 'and cannot be ordered'); assert.equal((await accept(f, { checked: true })).s, 200); assert.equal((await ram('GET', '/my/items')).d.items.find(i => i.id === mine.id).in_stock, 1);
+  // Khata: waiting orders count towards the limit, and the shop sees what is due
+  await ram('POST', '/my/khata', { phone: '1000000011', name: 'Asha', limit: a.price * 5 }); const cid = (await ram('GET', '/my/khata')).d[0].customer_id;
+  const k = (await send({ method: 'khata' })).d.id, k2 = (await send({ method: 'khata' })).d.id; assert.ok(k && k2); assert.equal((await send({ method: 'khata' })).s, 400, 'a third would pass the limit');
+  const seen = (await ram('GET', '/my/orders')).d.find(x => x.id === k); assert.deepEqual([seen.khata.due, seen.khata.credit_limit, seen.khata_ok], [0, a.price * 5, true]); assert.ok(!('khata' in (await get(k))));
+  assert.equal((await accept(k)).s, 200); await ram('PUT', `/my/khata/${cid}`, { status: 'stopped' }); assert.equal((await accept(k2)).s, 400, 'khata stopped meanwhile'); assert.equal((await ram('POST', `/my/orders/${k2}/reject`, { reason: 'Not on khata this time' })).s, 200);
+  assert.equal((await imran('POST', `/orders/${id}/cancel`)).s, 404);
 });
 
 run('khata: a repeated save counts once, and an entry can be corrected to the right amount', async ({ gupta, asha, ram }) => {
@@ -378,6 +405,37 @@ run('beta sign-up: look freely, join with a number, but the shop side needs the 
 
 run('a short team code works, no team code means nobody', async () => {
   for (const [adminCode, code, s] of [['7', '7', 200], ['7', '8', 401], [undefined, '', 401]]) { const srv = await serve(openDb(':memory:'), { adminCode }); assert.equal((await srv.fetch('/api/team/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) })).status, s); srv.close(); }
+});
+
+run('going live empties the samples and ends the shared code, once, and never touches a real person', async () => {
+  const db = openDb(':memory:'), now = Date.now(); db.transaction(() => fillDemo(db, now)); const srv = await serve(db, { adminCode: 'team-code-9', shopCode: 'cholesamosa' });
+  const call = async (method, p, body, token = '') => { const r = await srv.fetch('/api' + p, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: body && JSON.stringify(body) }); return { s: r.status, d: await r.json() }; };
+  const team = (await call('POST', '/team/login', { code: 'team-code-9' })).d.token, shop = await call('POST', '/login', { phone: '1000000001', code: 'cholesamosa' }), go = (t = team, sure = true) => call('POST', '/team/go-live', { sure }, t), rows = t => db.prepare(`SELECT COUNT(*) n FROM ${t}`).get().n;
+  assert.equal(shop.s, 200); assert.equal((await go('')).s, 401); assert.equal((await go(shop.d.token)).s, 401, 'only the team'); assert.equal((await go(team, false)).s, 400, 'asks first'); assert.equal((await call('GET', '/me')).d.testing, true);
+  db.exec("INSERT INTO access_requests VALUES('9000000001','Real',NULL,1); INSERT INTO users(phone,name,created_at,ref_code) VALUES('9000000002','Real',1,'REAL')");
+  const seen = (await call('GET', '/team', null, team)).d.testing.real; assert.deepEqual(seen, ['9000000001', '9000000002']);
+  for (const tests of [undefined, [], ['9000000001']]) assert.equal((await call('POST', '/team/go-live', { sure: true, tests }, team)).s, 409, 'a number the team has not confirmed stops it'); assert.ok(rows('orders') > 0);
+  const usual = db.prepare('SELECT COUNT(*) n FROM products WHERE starter=1').get().n; assert.equal((await call('POST', '/team/go-live', { sure: true, tests: seen }, team)).s, 200);
+  for (const t of ['users', 'shops', 'items', 'orders', 'order_lines', 'order_events', 'khata', 'khata_entries', 'access_requests']) assert.equal(rows(t), 0, t);
+  assert.equal(rows('products'), usual); assert.equal((await call('GET', '/shops')).d.length, 0); assert.equal((await call('GET', '/my/orders', null, shop.d.token)).s, 401, 'old logins end');
+  assert.equal((await call('POST', '/login', { phone: '1000000001', code: 'cholesamosa' })).s, 401, 'the shared code has ended'); assert.equal((await call('GET', '/team', null, team)).d.testing, null);
+  const own = await call('POST', '/team/codes', { phone: '1000000001', name: 'New' }, team); assert.equal((await call('POST', '/login', { phone: '1000000001', code: own.d.code })).s, 200, 'a personal code works');
+  assert.equal((await call('GET', '/me')).d.testing, false, 'the test line goes too'); assert.equal((await go()).s, 409, 'only once'); assert.equal(rows('users'), 1); srv.close();
+});
+
+run('the number decides: customer, shop or both; and shopkeepers make their own password', async ({ anon, as, asha, ram, gupta, team, place }) => {
+  const who = async phone => (await anon('POST', '/who', { phone })).d;
+  assert.deepEqual(await who('1000000099'), { known: false, shop: false, buyer: false, own: false }); await anon('POST', '/join', { name: 'Only buys', phone: '1000000098' }); assert.deepEqual(await who('1000000098'), { known: true, shop: false, buyer: false, own: false });
+  const shopPhone = (await ram('GET', '/me')).d.user.phone; assert.deepEqual(await who(shopPhone), { known: true, shop: true, buyer: false, own: false });
+  const joined = await anon('POST', '/join', { phone: shopPhone }); assert.equal(joined.s, 200, 'a known number needs no name'); assert.equal((await anon('POST', '/join', { phone: '1000000099' })).s, 400, 'a new one does');
+  assert.equal((await who(shopPhone)).buyer, true, 'now both'); const buyer = as(joined.d.token); assert.equal((await buyer('GET', '/my/orders')).s, 403, 'buying never opens the shop'); assert.equal((await buyer('POST', '/my/password', { password: 'mine-now' })).s, 403);
+  const { code } = (await team('POST', '/team/codes', { phone: shopPhone })).d, log = code => anon('POST', '/login', { phone: shopPhone, code }), one = as((await log(code)).d.token), two = as((await log(code)).d.token);
+  assert.equal((await one('GET', '/me')).d.own_password, false);
+  for (const password of ['', '12345', '111111', '123456', shopPhone, 'x'.repeat(41)]) assert.equal((await one('POST', '/my/password', { password })).s, 400, password);
+  assert.equal((await one('POST', '/my/password', { password: ' Meri Dukaan ' })).s, 200); assert.equal((await one('GET', '/me')).d.own_password, true); assert.equal((await two('GET', '/me')).s, 401, 'other phones log in again');
+  assert.equal((await log(code)).s, 401, 'the first code has ended'); assert.equal((await log('meri dukaan')).s, 401); assert.equal((await log('Meri Dukaan')).s, 200); assert.equal((await who(shopPhone)).own, true);
+  const fresh = (await team('POST', '/team/codes', { phone: shopPhone })).d.code; assert.equal((await log('Meri Dukaan')).s, 401, 'forgotten: a new code replaces it'); assert.equal((await as((await log(fresh)).d.token)('GET', '/me')).d.own_password, false);
+  assert.ok(asha && gupta && place); for (let i = 0; i < 60; i++) await who('1000000099'); assert.equal((await anon('POST', '/who', { phone: '1000000099' })).s, 429, 'numbers cannot be tried in bulk');
 });
 
 run('one shared shopkeeper code opens any number, only on the shop side', async ({ anon }) => {

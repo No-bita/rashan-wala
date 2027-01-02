@@ -1,7 +1,7 @@
 import '@fontsource/roboto/400.css'; import '@fontsource/roboto/700.css'; import '@fontsource/noto-sans-devanagari/400.css'; import '@fontsource/noto-sans-devanagari/700.css';
 import './style.css';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { BellRing, Carrot, CircleCheck, Cookie, CupSoda, Droplet, Leaf, Milk, Minus, Package, Plus, SprayCan, TriangleAlert, Wheat, WifiOff, X } from 'lucide-react';
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { BellRing, Carrot, CircleCheck, Cookie, CupSoda, Droplet, Leaf, Milk, Minus, Package, Plus, SprayCan, TriangleAlert, UserRound, Wheat, WifiOff, X } from 'lucide-react';
 import { drawing } from './art.js';
 import hi from './hi.js';
 
@@ -124,10 +124,10 @@ export function usePop(v) { const ref = useRef(), was = useRef(v); useEffect(() 
 
 // ---- controls ----
 // 1 = working, 2 = slow enough that the button should say so.
-function useBusy() {
+function useBusy(tell = m => toast(m, 'bad')) {
   const [busy, set] = useState(0);
   useEffect(() => { if (busy !== 1) return; const i = setTimeout(() => set(2), 500); return () => clearTimeout(i); }, [busy]);
-  return [busy, async f => { if (busy) return; set(1); try { await f(); } catch (x) { toast(t(x.message), 'bad'); } finally { set(0); } }];
+  return [busy, async f => { if (busy) return; set(1); try { await f(); } catch (x) { tell(t(x.message)); } finally { set(0); } }];
 }
 export function Btn({ onClick, kind = 'main', children, disabled, ...p }) {
   const [busy, run] = useBusy();
@@ -138,7 +138,35 @@ export function Form({ onSubmit, children, label, kind = 'main' }) {
   return <form onSubmit={e => { e.preventDefault(); const el = e.target; run(() => onSubmit(Object.fromEntries(new FormData(el)), el)); }}>
     {children}<button className={`btn ${kind}`} disabled={!!busy} aria-busy={!!busy}>{busy === 2 ? t('Please wait…') : label}</button></form>;
 }
-export const Field = ({ label, hint, ...p }) => <label className="field"><span>{label}</span><input autoComplete="off" {...p} />{hint && <small>{hint}</small>}</label>;
+// ---- login and sign-up ----
+// Says what is wrong in the app's own words (`data-ask`), under the field itself or else above the button. The phone's own bubbles come in the phone's language.
+// `dock` keeps the button at the bottom of the screen.
+const Wrong = createContext({});
+const Oops = ({ children }) => <p className="oops" role="alert"><TriangleAlert size={20} />{children}</p>;
+// `at` is the field with the mistake, so it shows there and nowhere else.
+const useWrong = name => { const w = useContext(Wrong); return !!name && w.at === name && w.m; };
+export function Field({ label, hint, ...p }) { const bad = useWrong(p.name); return <label className="field"><span>{label}</span><input autoComplete="off" aria-invalid={!!bad || undefined} {...p} />{bad && <Oops>{bad}</Oops>}{hint && <small>{hint}</small>}</label>; }
+export function SignForm({ onSubmit, children, label, dock }) {
+  const [wrong, set] = useState({}), [busy, run] = useBusy(m => set({ m }));
+  return <form className="sign" noValidate onInput={() => wrong.m && set({})} onSubmit={e => { e.preventDefault(); const el = e.target, bad = [...el.elements].find(x => !x.checkValidity());
+    if (bad) { set({ at: bad.name, m: bad.dataset.ask || t('Please fill this in') }); return bad.focus(); }
+    set({}); run(() => onSubmit(Object.fromEntries(new FormData(el)), el)); }}>
+    <Wrong.Provider value={wrong}>{children}</Wrong.Provider><div className={dock ? 'foot' : 'act'}>{wrong.m && !wrong.at && <Oops>{wrong.m}</Oops>}<button className="btn main" disabled={!!busy} aria-busy={!!busy}>{busy === 2 ? t('Please wait…') : label}</button></div></form>;
+}
+export function SignField({ label, Icon, prefix, under, ...p }) {
+  const id = useId(), bad = useWrong(p.name);
+  return <div className="field"><label htmlFor={id}>{label}</label><div className={`lead ${prefix ? 'tel' : ''}`}>{Icon && <Icon size={22} />}{prefix && <b aria-hidden="true">{prefix}</b>}<input id={id} className="xl" autoComplete="off" required aria-invalid={!!bad || undefined} aria-describedby={`${id}n`} {...p} /></div>
+    <div id={`${id}n`}>{bad && <Oops>{bad}</Oops>}{under}</div></div>;
+}
+export const NameField = () => <SignField label={t('Your name')} Icon={UserRound} name="name" maxLength={60} autoComplete="name" pattern=".*\S.*" data-ask={t('Enter your name')} />;
+// Only the ten digits are kept. Hindi keyboards type Hindi digits, and phones fill in +91 or 0 in front.
+const tenDigits = v => v.replace(/[०-९]/g, d => d.charCodeAt(0) - 0x966).replace(/\D/g, '').replace(/^(0|91)(?=[6-9]\d{9}$)/, '');
+export function PhoneField({ defaultValue = '' }) {
+  const [n, set] = useState(defaultValue.length), left = 10 - n;
+  return <SignField label={t('Phone number')} prefix="+91" name="phone" type="tel" inputMode="numeric" maxLength={16} autoComplete="tel" pattern="[0-9]{10}" data-ask={t('Enter a 10-digit phone number')} defaultValue={defaultValue}
+    onInput={e => { const v = tenDigits(e.target.value); if (v !== e.target.value) e.target.value = v; set(v.length); }}
+    under={<div className={`ten ${left ? left < 0 ? 'over' : '' : 'full'}`}><span aria-hidden="true">{Array.from({ length: 10 }, (_, i) => <i key={i} className={i < n ? 'on' : ''} />)}</span><small>{!left && <CircleCheck size={18} />}{!n ? t('10 digits') : left > 0 ? t('{n} more digits', { n: left }) : left ? t('More than 10 digits') : t('Number complete')}</small></div>} />;
+}
 // Tapping an amount selects all of it, so typing replaces the old one instead of joining it (28 then 30 is 30, not 2830). A second tap places the cursor.
 export const replaces = { onFocus: e => { e.target.fresh = true; e.target.select(); }, onClick: e => { if (e.target.fresh) e.target.select(); e.target.fresh = false; }, onInput: e => { e.target.fresh = false; } };
 export const Money = ({ label, ...p }) => <label className="field"><span>{label}</span><div className="money"><b aria-hidden="true">₹</b><input inputMode="decimal" autoComplete="off" {...replaces} {...p} /></div></label>;
@@ -163,9 +191,9 @@ document.documentElement.lang = lang.get();
 const SYMBOL = { staples: Wheat, oil: Droplet, masala: Leaf, dairy: Milk, snacks: Cookie, drinks: CupSoda, home: SprayCan, veg: Carrot };
 export const Pack = ({ p }) => { const d = drawing(p), Icon = SYMBOL[p.category_id] || Package; return d ? <span className="pack" aria-hidden="true" dangerouslySetInnerHTML={{ __html: d }} /> : <span className={`pack c-${p.category_id || 'none'}`} aria-hidden="true"><Icon size={28} /></span>; };
 // A red button that asks once more before doing something hard to undo.
-export function Sure({ label, title, yes, note, go }) {
+export function Sure({ label, title, yes, note, go, row }) {
   const [ask, set] = useState(false);
-  return <><Btn kind="stop" onClick={() => set(true)}>{label}</Btn>{ask && <Sheet title={title} close={() => set(false)}>{note && <p>{note}</p>}<Btn kind="bad" onClick={async () => { await go(); set(false); }}>{yes}</Btn><Btn kind="line" onClick={() => set(false)}>{t('Not now')}</Btn></Sheet>}</>;
+  return <>{row ? <button className="row" onClick={() => set(true)}>{label}</button> : <Btn kind="stop" onClick={() => set(true)}>{label}</Btn>}{ask && <Sheet title={title} close={() => set(false)}>{note && <p>{note}</p>}<Btn kind="bad" onClick={async () => { await go(); set(false); }}>{yes}</Btn><Btn kind="line" onClick={() => set(false)}>{t('Not now')}</Btn></Sheet>}</>;
 }
 // An empty or broken screen: a picture, one sentence and, inside, the thing to do next.
 export const Note = ({ Icon, text, children }) => <div className="note"><i className="big off"><Icon size={38} /></i><p>{text}</p>{children}</div>;

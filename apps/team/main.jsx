@@ -15,7 +15,8 @@ function Team() {
     Object.assign(document.createElement('a'), { href: url, download: `rashan-wala-${new Date().toISOString().slice(0, 10)}.json` }).click(); setTimeout(() => URL.revokeObjectURL(url), 5000);
   };
   return <div className="app full"><header className="top"><div><h1>Rashan-Wala team</h1></div><button className="link" onClick={async () => { await api('POST', '/logout').catch(() => {}); token.set(null); }}>Log out</button></header><main className="main"><State live={live}>{d && <>
-    {code && <div className="codebox"><small>Code for {code.phone}. Shown only once.</small><b>{code.code}</b><small>Give it to this person only. Any older code has stopped working.</small></div>}
+    {code && <div className="codebox"><small>Code for {code.phone}. Shown only once.</small><b>{code.code}</b><small>Give it to this person only. They log in with it once and then make their own password. Any older code or password has stopped working.</small></div>}
+    {d.testing && <GoLive real={d.testing.real} go={() => act(api('POST', '/team/go-live', { sure: true, tests: d.testing.real }))} />}
     {d.reports.length > 0 && <><h2>Customers who say items did not arrive</h2>{d.reports.map(r => <Report key={r.id} r={r} act={act} />)}</>}
     <h2>Shops</h2>{!d.shops.length && <p className="quiet">No shops yet.</p>}{d.shops.map(s => <Shop key={s.id} s={s} act={act} />)}
     <h2>Shopkeepers asking for a code</h2>{!d.requests.length && <p className="quiet">Nobody is waiting.</p>}
@@ -25,6 +26,12 @@ function Team() {
     <h2>People</h2><div className="rows">{d.people.map(p => <div className="row" key={p.phone}><div className="grow"><h3>{p.name || p.phone}</h3><small>{[p.phone, p.first_login_at ? 'has joined' : 'not joined yet', p.invited_by && `invited by ${p.invited_by}`, p.invited > 0 && `invited ${p.invited}`].filter(Boolean).join(' · ')}</small></div><Btn kind="small" aria-label={`New code for ${p.phone}`} onClick={() => give({ phone: p.phone, name: p.name || p.phone })}>New code</Btn></div>)}</div>
     <h2>Backup</h2><div className="card"><p><small>Saves shops, items, orders and khata to a file. Login codes and people's exact locations are left out. The file has names, phone numbers and addresses, so keep it private.</small></p><Btn kind="line" onClick={save}>Download backup</Btn></div>
   </>}</State></main></div>;
+}
+function GoLive({ real, go }) {
+  const [sure, set] = useState(false);
+  return <div className="card gold"><h3>Testing is on</h3><p><small>The shared shopkeeper code opens every shop. When you finish testing, remove the sample data here. The shared code stops and the "This is a test" line disappears at the same moment, and each shopkeeper then needs their own code from this page.</small></p>
+    {!sure ? <Btn kind="line" onClick={() => set(true)}>Remove sample data</Btn>
+      : <><p>This deletes every shop, order and khata in the app and logs everyone out. It cannot be undone.</p>{real.length > 0 && <><p>These numbers do not start with 1. Go on only if every one of them was used for testing:</p><p><b>{real.join(', ')}</b></p></>}<Btn kind="stop" onClick={async () => { await go(); toast('Sample data removed'); }}>Yes, remove everything</Btn><Btn kind="line" onClick={() => set(false)}>Not yet</Btn></>}</div>;
 }
 const when = at => new Date(at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 // "Accepted" means the phone's alert service took it. Whether the phone showed it cannot be seen from here.

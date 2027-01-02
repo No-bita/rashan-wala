@@ -22,8 +22,11 @@ Shopkeepers: Dashboard, My items, Orders and My shop, with khata opened from the
 
 ## Logging in during the beta
 
-- Customers look around freely and give a name and phone number right before their first order. **Nothing checks that the number is theirs**, so anyone who types it sees that customer's orders and khata. Use made-up people only, and add a real check to `/api/join` in `server/app.js` before real customers use this.
-- The shopkeeper side needs the shared code in `SHOP_CODE` (in `wrangler.jsonc`; on an ordinary server, set it as an environment variable). It works with any phone number, so anyone who knows it can open any shop. Personal codes from the team page also work. Remove `SHOP_CODE` before real shopkeepers join.
+- Login asks for the phone number first (`/api/who`). A customer goes straight in, a new number gives a name, a shop's number needs its password, and a number that is both is asked whether they want to buy or sell. Checkout always finishes the order as a customer.
+- **Nothing checks that a customer's number is theirs**, so anyone who types it sees that customer's orders and khata. Use made-up people only, and add a real check to `/api/join` in `server/app.js` before real customers use this.
+- `/api/who` tells anyone whether a number belongs to a customer or a shop. It is limited to 60 tries per network in 10 minutes.
+- A shopkeeper logs in once with the code from the team page, then makes their own password (at least 6 letters or numbers). If they forget it, the team gives a new code, which ends the old password.
+- While the sample data is there, the shared code in `SHOP_CODE` also opens any shop. It ends when the team removes the sample data.
 
 ## Cloudflare version
 
@@ -34,6 +37,19 @@ The same server and rules run on Cloudflare's free plan. `worker/index.js` is th
 - First run: open `/team/`. Shops and customers appear there as they join. No sample data goes online.
 - Free plan: 100,000 requests a day. Open screens check orders every 8 seconds and everything else once a minute.
 - `npm run report` works on a local database only. For the online one, load a backup first.
+
+## Android app
+
+`android/` makes an APK that opens the live site full screen, using Google's Trusted Web Activity library. Screens and rules come from the site, so only changes to the icon, name, address or permissions need a new APK. For each new one, raise `versionCode` in `android/build.gradle`.
+
+Needs Java 17 or newer, Gradle 8.13 or newer (8.x), and an Android SDK with platform 36 and build tools 35.0.1.
+
+    cd android
+    ANDROID_HOME=<sdk folder> KEY=<full path to key file> KEYPASS=<password> gradle assembleRelease    # makes build/outputs/apk/release/
+
+- The key and its password never go in GitHub. Keep a safe copy: without the key, no phone can update, and everyone must uninstall the app first.
+- `apps/main/public/.well-known/assetlinks.json` tells phones that this app belongs to the site. Put the site online with it before giving out the APK. Until then the app still works, but with a browser bar on top, and alerts come from Chrome. A new key needs its SHA-256 there too (`apksigner verify --print-certs <apk>`).
+- Only the app's own page opens in the app. The team page (`/team/`) stays in the browser.
 
 ## Backup and moving away
 
@@ -54,4 +70,5 @@ To add another category, extend `server/catalog.js`. Orders and khata do not dep
 
 `node test/busy.cjs <folder for pictures>` checks a busy counter: repeating bell, order of orders, double taps, kept bills, search.
 
+`node test/direct.cjs <folder for pictures>` checks orders with only listed items: bills the shop changes, and khata.
 `node test/quick.cjs <folder for pictures>` checks the shopkeeper's shortest path, alerts and ended logins.

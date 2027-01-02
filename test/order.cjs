@@ -14,17 +14,15 @@ const srv = spawn('node', [quiet, 'server/index.js'], { cwd: root, env, stdio: '
   let n = 0; const shot = async (p, name) => { await p.waitForTimeout(400); await p.screenshot({ path: `${out}/${String(++n).padStart(2, '0')}-${name}.png` }); };
   const s = await phone(), c = await phone();
   // Shopkeeper: log in, add an item that is not in the ready list
-  await tap(s, 'क्या आपकी दुकान है?'); await s.getByLabel('फ़ोन नंबर').fill('1000000001'); await s.getByLabel('आपका कोड').fill('cholesamosa'); await tap(s, 'आगे बढ़ें');
+  await tap(s, 'क्या आपकी दुकान है?'); await s.getByLabel('फ़ोन नंबर').fill('1000000001'); await tap(s, 'आगे बढ़ें'); await s.getByLabel('आपका कोड', { exact: true }).fill('cholesamosa'); await tap(s, 'अपनी दुकान खोलें'); await s.getByLabel('नया पासवर्ड', { exact: true }).fill('dukaan-1'); await tap(s, 'पासवर्ड सेव करें');
   await tap(s, 'सामान जोड़ें'); await s.getByPlaceholder('सामान खोजें').fill('सत्तू'); await tap(s, 'सूची में नहीं है? ख़ुद जोड़ें');
   await s.getByLabel('मात्रा').fill('1'); await s.locator('[name=price]').fill('120'); await shot(s, 'shop-adds-item'); await tap(s, 'सेव करें'); await s.getByPlaceholder('सामान खोजें').or(s.getByText('सत्तू')).first().waitFor();
   // Customer: finds it from the first screen, orders two
   await c.getByPlaceholder('दुकान या सामान खोजें').fill('सत्तू'); await c.locator('button.row', { hasText: '₹120' }).waitFor(); await shot(c, 'customer-finds-item'); await c.locator('button.row', { hasText: '₹120' }).click();
   await c.getByRole('button', { name: /^जोड़ें: सत्तू/ }).click(); await c.locator('.stepper button').last().click(); await shot(c, 'customer-adds-two'); await tap(c, 'टोकरी देखें'); await tap(c, 'आगे बढ़ें');
-  await c.getByLabel('घर का पता').fill('मकान 9, मेन रोड'); await tap(c, 'आगे बढ़ें'); await c.getByLabel('आपका नाम').fill('गीता देवी'); await c.getByLabel('फ़ोन नंबर').fill('1000000077'); await c.getByText('मेन रोड, कटिहार').click(); await tap(c, 'दुकान को ऑर्डर भेजें'); await c.getByText('पक्का बिल आते ही यहाँ दिखेगा।').waitFor(); await shot(c, 'order-sent');
-  // Shopkeeper: hears about it, sends the bill
-  await s.goto(`${base}/#/orders`); await tap(s, 'सामान और दाम जाँचें'); await s.getByText('सत्तू').first().waitFor(); await shot(s, 'shop-checks'); await tap(s, 'ग्राहक को बिल भेजें');
-  // Customer: pays by UPI
-  await c.getByText('यूपीआई', { exact: true }).click(); await shot(c, 'customer-chooses-upi'); await tap(c, '₹240 का बिल मंज़ूर करें');
+  await c.getByLabel('घर का पता').fill('मकान 9, मेन रोड'); await tap(c, 'आगे बढ़ें'); await c.getByText('भुगतान का तरीका चुनें').waitFor(); await c.getByText('यूपीआई', { exact: true }).click(); await shot(c, 'customer-chooses-upi'); await tap(c, 'आगे बढ़ें'); await c.getByLabel('आपका नाम').fill('गीता देवी'); await c.getByLabel('फ़ोन नंबर').fill('1000000077'); await c.getByText('मेन रोड, कटिहार').click(); await c.getByRole('button', { name: /का ऑर्डर भेजें$/ }).click(); await c.getByText('दुकानदार जल्द ही इसे मंज़ूर करेंगे।').waitFor(); await c.getByText('₹240').first().waitFor(); await shot(c, 'order-sent');
+  // Shopkeeper: accepts it with one tap, and the customer is not asked again
+  await s.goto(`${base}/#/orders`); await tap(s, 'देखें और मंज़ूर करें'); await s.getByText('सत्तू').first().waitFor(); await s.getByText('भुगतान: यूपीआई · ₹240').waitFor(); await shot(s, 'shop-accepts'); await tap(s, 'ऑर्डर मंज़ूर करें');
   await tap(s, 'पैक हो गया'); const code = await c.locator('.codebox b').innerText(); await shot(c, 'customer-code');
   await tap(s, 'सामान सौंपें'); await s.locator('input.code').fill(code); await shot(s, 'shop-handover'); await tap(s, 'ऑर्डर पूरा करें'); await c.getByRole('heading', { name: 'सामान मिल गया' }).first().waitFor(); await shot(c, 'customer-received');
   await tab(c, 'ऑर्डर'); await c.getByText('₹240').first().waitFor();

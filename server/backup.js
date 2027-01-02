@@ -3,7 +3,7 @@
 import crypto from 'node:crypto';
 
 const TABLES = ['localities', 'categories', 'users', 'access_requests', 'shops', 'products', 'items', 'orders', 'order_lines', 'order_events', 'khata', 'khata_entries', 'shop_activity'];
-const SKIP = { users: ['lat', 'lng', 'accuracy', 'located_at', 'code_salt', 'code_hash'], shops: ['delivery_code'], orders: ['code'] };
+const SKIP = { users: ['lat', 'lng', 'accuracy', 'located_at', 'code_salt', 'code_hash', 'own_password'], shops: ['delivery_code'], orders: ['code'] };
 const digits = n => String(crypto.randomInt(10 ** (n - 1), 10 ** n));
 
 export const dump = (db, now) => ({ format: 'rashan-wala-backup', version: 2, at: now, tables: Object.fromEntries(TABLES.map(t => [t,
